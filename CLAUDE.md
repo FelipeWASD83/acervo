@@ -19,10 +19,12 @@ App em Rust (Tauri 2.13, WebView2) mais um processo de bandeja em Rust puro que 
   `publicar-versao.ps1` (release no GitHub: **decisão do dono**, agente não roda).
 - **Desktop Glow** (setup 1.6.0 em diante): o `desktop-glow` pega o Acervo pelo `publicar-versao.ps1 -SoGerar <pasta>`,
   que só gera o zip da release, compilado do último commit (`git archive HEAD`, cargo com metade dos núcleos e o
-  `target` guardado na pasta), sem falar com o GitHub. O setup instala rodando o `install.ps1` de dentro do zip; os
-  parâmetros `-Root`, `-ShortcutDir`, `-RunKey`, `-Settings` e `-NoTray` existem para o teste dele numa pasta
-  isolada. Mudar o nome do atalho, do Run (`Acervo`), a pasta `Programs\Acervo\<versão>` ou esses parâmetros quebra o
-  setup calado: mudar lá junto.
+  `target` guardado na pasta), sem falar com o GitHub. O setup copia ele mesmo os dois exes para a mesma pasta e
+  grava o mesmo atalho e o mesmo Run que o `install.ps1`, e abre o Acervo no fim: testado em 10/12/2026 com o antivírus
+  daqui, sem acusação (detalhe no `CLAUDE.md` do `desktop-glow`). Os parâmetros `-Root`, `-ShortcutDir`, `-RunKey`,
+  `-Settings` e `-NoTray` do `install.ps1` ficam como saída se um dia o antivírus passar a acusar o setup (aí ele
+  instala por esse script). Mudar o nome do atalho, do Run (`Acervo`, valor `"<pasta>\acervo-tray.exe"`), a pasta
+  `Programs\Acervo\<versão>` ou o que vai no zip quebra o setup calado: mudar lá junto.
 
 ## Regras deste projeto
 
