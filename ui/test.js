@@ -47,10 +47,20 @@ window.runTest = async function (mode) {
         const imgs = [...document.querySelectorAll(".cover img")];
         report.coverImgs = { total: imgs.length, ok: imgs.filter((i) => i.classList.contains("ok")).length, complete: imgs.filter((i) => i.complete).length, decoded: imgs.filter((i) => i.naturalWidth > 0).length, first: imgs[0] && imgs[0].src };
       }
-      for (const st of STORES) if (document.querySelector(`[data-row="store"][data-value="${st}"]`)) await libShot(st, { store: st });
+      for (const st of availableStores()) await libShot(st, { store: st });
       for (const sh of ["favorites", "never", "over10"]) await libShot(sh, { show: sh });
       report.genres = allGenres();
       if (report.genres.length) await libShot("genre", { genre: report.genres[0] });
+      if (report.genres.length) {
+        await libShot("genre-store", { genre: report.genres[0], store: "steam", show: "over10" });
+        openDrop("genre", document.querySelector('[data-drop="genre"]'));
+        await shot("4-library-genre-menu");
+        closeMenu();
+      }
+      // a narrower window (about 2000 px wide), where the bar has to wrap
+      document.documentElement.style.zoom = "1.72";
+      await libShot("narrow", {});
+      document.documentElement.style.zoom = "";
       await libShot("list", { libView: "list" });
       state.settings.coverSize = 264;
       await libShot("big-covers", {});

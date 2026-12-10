@@ -20,6 +20,8 @@ const ICONS = {
   eye: '<svg viewBox="0 0 24 24"><path d="M3 12s3.5-6 9-6 9 6 9 6-3.5 6-9 6-9-6-9-6Z"/><circle cx="12" cy="12" r="2.8"/></svg>',
   plus: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>',
   check: '<svg viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>',
+  caret: '<svg viewBox="0 0 24 24"><path d="m7 10 5 5 5-5"/></svg>',
+  x: '<svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7 7 17"/></svg>',
 };
 
 const state = {
@@ -443,8 +445,18 @@ function allGenres() {
   return [...n.keys()].sort((a, b) => a.localeCompare(b, LANG === "pt" ? "pt-BR" : "en"));
 }
 
-function chip(row, value, label, on, count, extra = "") {
-  return `<button class="chip ${count ? "" : "zero"}" role="tab" data-row="${row}" data-value="${esc(value)}" aria-selected="${on}" ${extra}>${label}<span class="n">${count}</span></button>`;
+function availableStores() {
+  return STORES.filter((s) => {
+    if (s === "cartucho") return state.hasCartucho || state.games.some((g) => g.source === s);
+    if (s === "other") return state.settings.otherEnabled || state.games.some((g) => g.source === s);
+    return state.games.some((g) => g.source === s);
+  });
+}
+
+// a pill that opens a menu; when its row is on, it shows the choice in white and a little x to clear it
+function dropHtml(key, label, value) {
+  const on = !!value;
+  return `<span class="drop ${on ? "on" : ""}"><button data-drop="${key}">${on ? esc(value) : label}${ICONS.caret}</button>${on ? `<button class="drop-x" data-clear="${key}" title="${t("clear")}">${ICONS.x}</button>` : ""}</span>`;
 }
 
 function renderFilters() {
@@ -452,26 +464,45 @@ function renderFilters() {
   if (state.collection && !state.collections.some((c) => c.id === state.collection)) state.collection = 0;
   const genres = allGenres();
   if (state.genre && !genres.includes(state.genre)) state.genre = "";
-  const stores = STORES.filter((s) => {
-    if (s === "cartucho") return state.hasCartucho || state.games.some((g) => g.source === s);
-    if (s === "other") return state.settings.otherEnabled || state.games.some((g) => g.source === s);
-    return state.games.some((g) => g.source === s);
-  });
+  const stores = availableStores();
   if (state.store && !stores.includes(state.store)) state.store = "";
-  const hiddenCount = state.games.filter((g) => g.hidden).length;
-  if (state.show === "hidden" && !hiddenCount) state.show = "all";
-
-  const shows = SHOWS.filter((s) => s !== "hidden" || hiddenCount);
-  const rows = [];
-  rows.push(["show", shows.map((s) => chip("show", s, t("filter." + s), state.show === s, passing({ show: s }).length)).join("")]);
-  if (stores.length > 1) rows.push(["store", stores.map((s) => chip("store", s, t("filter." + s), state.store === s, passing({ store: s }).length)).join("")]);
-  if (genres.length) rows.push(["genre", genres.map((x) => chip("genre", x, esc(x), state.genre === x, passing({ genre: x }).length)).join("")]);
-  const colls = state.collections.map((c) => chip("collection", c.id, esc(c.name), state.collection === c.id, passing({ collection: c.id }).length, `data-coll="${c.id}" title="${esc(t("coll.hint"))}"`)).join("");
-  rows.push(["collection", colls + `<button class="chip add" data-newcoll="1">${ICONS.plus}${t("coll.new")}</button>`]);
-  $("#frows").innerHTML = rows.map(([k, html]) => `<div class="frow"><span class="flabel">${t("row." + k)}</span><div class="pills">${html}</div></div>`).join("");
-  $("#sorts").innerHTML = SORTS.map((s) => `<button data-sort="${s}" aria-pressed="${state.sort === s}">${t("sort." + s)}</button>`).join("");
+  // options with nothing in them stay out of the way (the one chosen always shows)
+  const shows = SHOWS.filter((s) => s === "all" || s === state.show || passing({ show: s, store: "", genre: "", collection: 0 }).length);
+  if (!shows.includes(state.show)) state.show = "all";
+  $("#f-show").innerHTML = shows.map((s) => `<button role="tab" data-show="${s}" aria-pressed="${state.show === s}">${t("filter." + s)}</button>`).join("");
+  const coll = state.collections.find((c) => c.id === state.collection);
+  $("#f-drops").innerHTML =
+    (stores.length > 1 ? dropHtml("store", t("row.store"), state.store && t("filter." + state.store)) : "") +
+    (genres.length ? dropHtml("genre", t("row.genre"), state.genre) : "") +
+    dropHtml("collection", t("row.collection"), coll && coll.name);
+  const sortName = t("sort." + (SORTS.includes(state.sort) ? state.sort : "source"));
+  $("#sort-drop").innerHTML = `<span class="drop plain"><button data-drop="sort">${t("sort.label")}: <b>${esc(sortName)}</b>${ICONS.caret}</button></span>`;
   document.querySelectorAll("#views [data-libview]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.libview === state.libView));
   $("#size-wrap").hidden = state.libView !== "grid";
+}
+
+function openDrop(key, btn) {
+  const r = btn.closest(".drop").getBoundingClientRect();
+  const x = r.left, y = r.bottom + 8;
+  const pick = (k, v) => () => { state[k] = v; saveFilters(); renderLibrary(); };
+  let items = [];
+  if (key === "store") {
+    items = [{ label: t("all.stores"), check: !state.store, radio: true, run: pick("store", "") },
+      ...availableStores().map((s) => ({ label: t("filter." + s), check: state.store === s, radio: true, count: passing({ store: s }).length, run: pick("store", s) }))];
+  } else if (key === "genre") {
+    items = [{ label: t("all.genres"), check: !state.genre, radio: true, run: pick("genre", "") },
+      ...allGenres().map((g) => ({ label: g, check: state.genre === g, radio: true, count: passing({ genre: g }).length, run: pick("genre", g) }))];
+  } else if (key === "collection") {
+    items = [{ label: t("all.collections"), check: !state.collection, radio: true, run: pick("collection", 0) },
+      ...state.collections.map((c) => ({ label: c.name, check: state.collection === c.id, radio: true, count: passing({ collection: c.id }).length, run: pick("collection", c.id) }))];
+    if (!state.collections.length) items.push({ note: t("coll.none") });
+    items.push({ sep: true }, { label: t("coll.new") + "…", icon: ICONS.plus, run: () => askCollectionName() });
+    const c = state.collections.find((x) => x.id === state.collection);
+    if (c) items.push({ label: t("coll.rename.this", { name: c.name }), run: () => askCollectionName(c) }, { label: t("coll.delete.this", { name: c.name }), bad: true, run: () => confirmDeleteCollection(c) });
+  } else if (key === "sort") {
+    items = SORTS.map((s) => ({ label: t("sort." + s), check: state.sort === s, radio: true, run: () => { state.sort = s; saveSettings({ sort: s }); renderLibrary(); } }));
+  }
+  openMenu(x, y, items);
 }
 
 function coverHtml(g) {
@@ -523,37 +554,30 @@ function saveFilters() {
   saveSettings({ show: state.show, store: state.store, genre: state.genre, collection: state.collection });
 }
 
-$("#frows").addEventListener("click", (e) => {
-  if (e.target.closest("[data-newcoll]")) { askCollectionName(); return; }
-  const b = e.target.closest("[data-row]");
+$("#f-show").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-show]");
   if (!b) return;
-  const row = b.dataset.row, v = b.dataset.value;
-  // a second click on a chip turns its row off
-  if (row === "show") state.show = state.show === v && v !== "all" ? "all" : v;
-  if (row === "store") state.store = state.store === v ? "" : v;
-  if (row === "genre") state.genre = state.genre === v ? "" : v;
-  if (row === "collection") state.collection = state.collection === Number(v) ? 0 : Number(v);
+  state.show = b.dataset.show;
   saveFilters();
   renderLibrary();
 });
-$("#frows").addEventListener("contextmenu", (e) => {
-  const b = e.target.closest("[data-coll]");
-  if (!b) return;
-  e.preventDefault();
-  const c = state.collections.find((x) => x.id === Number(b.dataset.coll));
-  if (!c) return;
-  openMenu(e.clientX, e.clientY, [
-    { label: t("coll.rename"), run: () => askCollectionName(c) },
-    { label: t("coll.delete"), bad: true, run: () => confirmDeleteCollection(c) },
-  ]);
-});
-$("#sorts").addEventListener("click", (e) => {
-  const b = e.target.closest("[data-sort]");
-  if (!b) return;
-  state.sort = b.dataset.sort;
-  saveSettings({ sort: state.sort });
-  renderLibrary();
-});
+for (const sel of ["#f-drops", "#sort-drop"]) {
+  $(sel).addEventListener("click", (e) => {
+    const x = e.target.closest("[data-clear]");
+    if (x) {
+      state[x.dataset.clear] = x.dataset.clear === "collection" ? 0 : "";
+      saveFilters();
+      renderLibrary();
+      return;
+    }
+    const b = e.target.closest("[data-drop]");
+    if (!b) return;
+    // a second click on an open pill closes its menu
+    if (!$("#menu").hidden && $("#menu").dataset.for === b.dataset.drop) { closeMenu(); return; }
+    openDrop(b.dataset.drop, b);
+    $("#menu").dataset.for = b.dataset.drop;
+  });
+}
 $("#list").addEventListener("click", (e) => {
   const h = e.target.closest("[data-sortcol]");
   if (h) {
@@ -605,9 +629,14 @@ function openMenu(x, y, items) {
   m.innerHTML = items.map((it, i) => {
     if (it.sep) return `<div class="msep"></div>`;
     if (it.title) return `<div class="mtitle">${esc(it.title)}</div>`;
-    return `<button class="mitem ${it.bad ? "bad" : ""}" role="menuitem" data-i="${i}">${it.check !== undefined ? `<span class="mcheck ${it.check ? "on" : ""}">${it.check ? ICONS.check : ""}</span>` : it.icon ? `<span class="micon">${it.icon}</span>` : ""}<span>${esc(it.label)}</span></button>`;
+    if (it.note) return `<div class="mnote">${esc(it.note)}</div>`;
+    const lead = it.check !== undefined
+      ? `<span class="mcheck ${it.radio ? "radio" : ""} ${it.check ? "on" : ""}">${it.check && !it.radio ? ICONS.check : ""}</span>`
+      : it.icon ? `<span class="micon">${it.icon}</span>` : "";
+    return `<button class="mitem ${it.bad ? "bad" : ""}" role="menuitem" data-i="${i}">${lead}<span class="mlabel">${esc(it.label)}</span>${it.count !== undefined ? `<span class="mcount">${it.count}</span>` : ""}</button>`;
   }).join("");
   m.hidden = false;
+  m.dataset.for = "";
   m.onclick = (e) => {
     const b = e.target.closest("[data-i]");
     if (!b) return;
@@ -624,7 +653,7 @@ function openMenu(x, y, items) {
 function closeMenu() {
   $("#menu").hidden = true;
 }
-document.addEventListener("mousedown", (e) => { if (!$("#menu").hidden && !e.target.closest("#menu")) closeMenu(); });
+document.addEventListener("mousedown", (e) => { if (!$("#menu").hidden && !e.target.closest("#menu, [data-drop]")) closeMenu(); });
 document.addEventListener("scroll", closeMenu, true);
 addEventListener("blur", closeMenu);
 // the page's own menu (Reload, Inspect) is not for this app

@@ -7,7 +7,7 @@ Todos os seus jogos de PC numa estante só: Steam, Epic, Xbox (Game Pass incluí
 ## O que ele faz
 
 - **Início**: o jogo em destaque ocupa a janela, com a arte de fundo, o logo, a última vez que você jogou, o tempo total, o tamanho no disco e os botões Jogar, Favoritar e Detalhes. O app é preto e branco; o botão Jogar e alguns detalhes pegam a cor mais usada na arte do jogo. No topo, os últimos jogos em ícones redondos: clicar troca o destaque. Início, Biblioteca e Ajustes ficam em ícones no lado esquerdo.
-- **Biblioteca**: grade de capas (com tamanho ajustável) ou lista com colunas, filtros que se somam (o que mostrar, loja, gênero dos jogos da Steam, coleções), ordem (Recentes, Mais jogados, A–Z, Tamanho) e busca (tecla `/`). Coleções suas e jogos ocultos pelo clique direito na capa.
+- **Biblioteca**: grade de capas (com tamanho ajustável) ou lista com colunas, uma barra de filtros que se somam (o que mostrar, e menus de loja, gênero dos jogos da Steam e coleções), ordem (Recentes, Mais jogados, A–Z, Tamanho) e busca (tecla `/`). Coleções suas e jogos ocultos pelo clique direito na capa.
 - **Página do jogo**: descrição, origem, horas, última vez, tamanho, pasta e "Trocar fundo", que deixa escolher entre as artes disponíveis ou uma imagem sua.
 - **Horas**: um processo pequeno na bandeja anota quanto tempo cada jogo fica aberto. Ele começa com o Windows (dá para desligar nos Ajustes) e não fica varrendo nada: o Windows avisa quando um programa abre. Parado, gasta 0 ms de CPU por minuto e uns 15 MB de memória. A Steam já traz o histórico dela.
 - **Uso de CPU e GPU** num canto da janela (dá para esconder).

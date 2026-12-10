@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.1 (10/12/2026)
+
+**Mudou**
+- O topo da biblioteca ficou mais limpo: no lugar das quatro linhas de pílulas, uma barra só. O que mostrar fica numa pílula dividida; Loja, Gênero e Coleções viram menus que mostram a escolha em branco, com um x para tirar o filtro. Ordem, tamanho das capas e grade ou lista ficam à direita, e a busca sobe para o lado do título.
+- Opções de Mostrar sem nenhum jogo (como Jogando agora quando nada está aberto) somem até ter algum.
+- Criar, renomear e apagar coleção agora fica também no menu Coleções.
+
 ## 1.2.0 (09/12/2026)
 
 **Novo**
