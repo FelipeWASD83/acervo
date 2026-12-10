@@ -47,6 +47,10 @@ impl Opts {
         self.shots.is_some() || self.bench.is_some()
     }
 
+    pub fn is_bench(&self) -> bool {
+        self.bench.is_some()
+    }
+
     pub fn mode(&self) -> Option<&'static str> {
         if self.shots.is_some() {
             Some("shots")

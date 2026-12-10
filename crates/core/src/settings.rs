@@ -18,6 +18,14 @@ pub struct Settings {
     pub maximized: bool,
     /// Game in the spotlight on the home screen ("" = the last one played).
     pub featured: String,
+    /// Library: "grid" or "list", and the smallest cover width in the grid (px).
+    pub library_view: String,
+    pub cover_size: u32,
+    /// Library filters, one per row: what to show, which store, which genre, which collection (0 = none).
+    pub show: String,
+    pub store: String,
+    pub genre: String,
+    pub collection: i64,
 }
 
 impl Default for Settings {
@@ -34,6 +42,12 @@ impl Default for Settings {
             height: 960.0,
             maximized: false,
             featured: String::new(),
+            library_view: "grid".into(),
+            cover_size: 176,
+            show: "all".into(),
+            store: String::new(),
+            genre: String::new(),
+            collection: 0,
         }
     }
 }

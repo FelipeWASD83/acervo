@@ -7,7 +7,8 @@ App em Rust (Tauri 2.13, WebView2) mais um processo de bandeja em Rust puro que 
 ## Estrutura
 
 - `crates/core` (`acervo_core`): leitura das lojas (`steam.rs`, `epic.rs`, `xbox.rs`, `cartucho.rs`, `others.rs`),
-  `library.rs` (lista salva + releitura só do que mudou, por mtime), `db.rs` (SQLite das sessões), `hours.rs`,
+  `library.rs` (lista salva + releitura só do que mudou, por mtime), `db.rs` (SQLite: sessões, favorito, oculto,
+  coleções; a coluna `hidden` entra sozinha num banco antigo), `hours.rs`,
   `launch.rs` (o comando do Jogar), `settings.rs`, `paths.rs` (pasta de dados `%USERPROFILE%\.acervo`).
 - `crates/app` (`acervo.exe`): janela Tauri sem moldura, comandos para a interface, arte (`art.rs`, protocolo
   `http://art.localhost/<id>/<tipo>`), atualizador (`update.rs`), modo de teste escondido (`testmode.rs`, `cli.rs`).
@@ -21,6 +22,8 @@ App em Rust (Tauri 2.13, WebView2) mais um processo de bandeja em Rust puro que 
 
 - **Nunca usar a Web API da Steam nem pedir chave dela.** Descrição dos jogos vem da página pública da loja
   (`store.steampowered.com/api/appdetails`, sem chave), com cache.
+  O gênero (filtro da biblioteca, só jogos da Steam) vem do mesmo lugar (`filters=genres`), um jogo por vez a cada
+  1,2 s em segundo plano, guardado em `art/<jogo>/genres-<idioma>.json`; trocar o idioma pede de novo devagar.
 - **Nunca vasculhar disco.** Só os arquivos que cada loja mantém; "Outros" só nas pastas que a pessoa escolheu, um
   nível.
 - **Cartucho: só leitura.** O Acervo lê `%USERPROFILE%\.cartucho` e nunca escreve lá. Se precisar mudar algo no
@@ -78,5 +81,5 @@ Testes nunca abrem jogo de verdade (isso é com o dono). Tudo roda com pasta de 
 
 ## Versão
 
-`1.1.0`. A versão mora no `Cargo.toml` da raiz (`[workspace.package]`) e no `crates/app/tauri.conf.json`; os dois
+`1.2.0`. A versão mora no `Cargo.toml` da raiz (`[workspace.package]`) e no `crates/app/tauri.conf.json`; os dois
 andam juntos com o topo do `CHANGELOG.md`.

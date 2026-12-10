@@ -2,13 +2,14 @@
 //! watcher says is running now. `views()` turns it into the list the page draws.
 
 use crate::cli::Opts;
-use acervo_core::db::{Db, Meta, Session};
+use acervo_core::db::{Collection, Db, Meta, Session};
 use acervo_core::library::{self, Snapshot};
 use acervo_core::model::Game;
 use acervo_core::settings::Settings;
 use acervo_core::{hours, paths, util};
 use serde::Serialize;
 use std::collections::HashMap;
+use std::sync::atomic::AtomicU64;
 use std::sync::{Mutex, RwLock};
 
 #[derive(Default, Clone)]
@@ -26,6 +27,9 @@ pub struct AppState {
     pub opts: Opts,
     pub started: std::time::Instant,
     pub window_ready: std::sync::atomic::AtomicBool,
+    /// Steam genres by game id, in the page's language (see details.rs).
+    pub genres: RwLock<HashMap<String, Vec<String>>>,
+    pub genre_round: AtomicU64,
 }
 
 #[derive(Serialize, Clone, Default, Debug)]
@@ -49,6 +53,9 @@ pub struct GameView {
     pub minutes: i64,
     pub last_played: Option<i64>,
     pub favorite: bool,
+    pub hidden: bool,
+    pub collections: Vec<i64>,
+    pub genres: Vec<String>,
     pub running: bool,
     pub exe_guessed: bool,
     pub exe: Option<String>,
@@ -60,16 +67,20 @@ pub struct GameView {
 impl AppState {
     pub fn load(opts: Opts) -> AppState {
         let snap = library::load().unwrap_or_default();
+        let settings = Settings::load();
+        let genres = crate::details::load_genres(&snap.games, crate::details::is_pt(&settings.language));
         let db = Db::open().map_err(|e| paths::log_line("app", &format!("hours database did not open: {e}"))).ok();
         let st = AppState {
             snap: RwLock::new(snap),
-            settings: Mutex::new(Settings::load()),
+            settings: Mutex::new(settings),
             db: Mutex::new(db),
             live: Mutex::new(Live::default()),
             art: crate::art::ArtStore::load(),
             opts,
             started: std::time::Instant::now(),
             window_ready: Default::default(),
+            genres: RwLock::new(genres),
+            genre_round: AtomicU64::new(0),
         };
         st.reload_live();
         st
@@ -103,6 +114,20 @@ impl AppState {
         self.db.lock().unwrap().as_ref().and_then(|d| d.meta(id).ok()).unwrap_or_default()
     }
 
+    pub fn collections(&self) -> Vec<Collection> {
+        self.db.lock().unwrap().as_ref().and_then(|d| d.collections().ok()).unwrap_or_default()
+    }
+
+    fn memberships(&self) -> HashMap<String, Vec<i64>> {
+        let mut m: HashMap<String, Vec<i64>> = HashMap::new();
+        for c in self.collections() {
+            for g in c.games {
+                m.entry(g).or_default().push(c.id);
+            }
+        }
+        m
+    }
+
     pub fn with_db<T>(&self, f: impl FnOnce(&Db) -> rusqlite_result::Result<T>) -> Result<T, String> {
         let g = self.db.lock().unwrap();
         let db = g.as_ref().ok_or("hours database is not open")?;
@@ -120,6 +145,7 @@ impl AppState {
             by_game.entry(s.game_id.as_str()).or_default().push(s);
         }
         let meta = self.meta_all();
+        let colls = self.memberships();
         let live = self.live.lock().unwrap().clone();
         let now = util::now_secs();
         let snap = self.snap.read().unwrap();
@@ -129,7 +155,7 @@ impl AppState {
                 let m = meta.get(&g.id).cloned().unwrap_or_default();
                 let running = live.running.contains_key(&g.id);
                 let st = hours::stats(g, by_game.get(g.id.as_str()).map(|v| v.as_slice()).unwrap_or(&[]), running, now);
-                self.view_of(g, &m, running, st)
+                self.view_of(g, &m, running, st, colls.get(&g.id).cloned().unwrap_or_default())
             })
             .collect()
     }
@@ -140,10 +166,11 @@ impl AppState {
         let mine: Vec<&Session> = sessions.iter().filter(|s| s.game_id == id).collect();
         let running = self.live.lock().unwrap().running.contains_key(id);
         let st = hours::stats(&g, &mine, running, util::now_secs());
-        Some(self.view_of(&g, &self.meta(id), running, st))
+        let colls = self.memberships().remove(id).unwrap_or_default();
+        Some(self.view_of(&g, &self.meta(id), running, st, colls))
     }
 
-    fn view_of(&self, g: &Game, m: &Meta, running: bool, st: hours::PlayStats) -> GameView {
+    fn view_of(&self, g: &Game, m: &Meta, running: bool, st: hours::PlayStats, collections: Vec<i64>) -> GameView {
         let (art, color) = self.art.view(g, m);
         GameView {
             id: g.id.clone(),
@@ -155,6 +182,9 @@ impl AppState {
             minutes: st.minutes,
             last_played: st.last_played,
             favorite: m.favorite,
+            hidden: m.hidden,
+            collections,
+            genres: self.genres.read().unwrap().get(&g.id).cloned().unwrap_or_default(),
             running,
             exe_guessed: g.exe_guessed,
             exe: m.exe.clone(),

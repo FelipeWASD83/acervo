@@ -54,6 +54,11 @@ fn main() {
             commands::ready,
             commands::play,
             commands::set_favorite,
+            commands::set_hidden,
+            commands::create_collection,
+            commands::rename_collection,
+            commands::delete_collection,
+            commands::set_collection,
             commands::details,
             commands::backgrounds,
             commands::set_background,
@@ -86,6 +91,9 @@ fn main() {
             watch::start(handle.clone(), st.clone());
             usage::start(handle.clone(), st.clone());
             art::start_worker(handle.clone(), st.clone());
+            if !st.opts.is_bench() {
+                details::start_genre_worker(handle.clone(), st.clone());
+            }
             // the saved list is already on screen; now the real reread, only of the store files that changed
             let h = handle.clone();
             std::thread::spawn(move || watch::refresh_now(&h, &st, false));

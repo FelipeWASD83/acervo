@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.2.0 (09/12/2026)
+
+**Novo**
+- Coleções: crie quantas quiser e ponha jogos nelas pelo clique direito na capa ou pelo botão Coleções na página do jogo. Clique direito numa coleção renomeia ou apaga (os jogos continuam na estante).
+- Filtros em linhas que se somam: Mostrar (Todos, Favoritos, Jogando agora, Últimos 30 dias, Nunca jogados, Mais de 10 h, Ocultos), Loja, Gênero e Coleções. Cada pílula mostra quantos jogos ela daria com o resto do filtro; clicar de novo desliga.
+- Gênero dos jogos da Steam, buscado devagar na página pública da loja (sem chave) e guardado; Epic, Xbox e Cartucho ficam sem gênero.
+- Ocultar da estante: o jogo sai da biblioteca, dos recentes e do destaque, mas continua contando horas. Volta pelo filtro Ocultos.
+- Vista em lista, com capa pequena, origem, tempo jogado, última vez e tamanho; clicar no título da coluna ordena.
+- Controle do tamanho das capas na grade.
+- Ordenar por tamanho.
+- Clique direito num jogo: jogar, favoritar, coleções e ocultar.
+
 ## 1.1.0 (09/12/2026)
 
 **Novo**

@@ -15,6 +15,11 @@ const ICONS = {
   info: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5M12 8h.01"/></svg>',
   back: '<svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>',
   heartSolid: '<svg viewBox="0 0 24 24"><path d="M12 20s-7.5-4.6-7.5-10.2A4.3 4.3 0 0 1 12 7.3a4.3 4.3 0 0 1 7.5 2.5C19.5 15.4 12 20 12 20Z"/></svg>',
+  stack: '<svg viewBox="0 0 24 24"><path d="M12 4 3.5 8.5 12 13l8.5-4.5Z"/><path d="m3.5 12.5 8.5 4.5 8.5-4.5"/><path d="m3.5 16.5 8.5 4.5 8.5-4.5"/></svg>',
+  eyeOff: '<svg viewBox="0 0 24 24"><path d="M3 3l18 18"/><path d="M10.6 6.2A9.6 9.6 0 0 1 12 6c5.5 0 9 6 9 6a15.7 15.7 0 0 1-2.9 3.6M6.4 7.6C4.2 9.2 3 12 3 12s3.5 6 9 6a8.6 8.6 0 0 0 3.6-.8"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>',
+  eye: '<svg viewBox="0 0 24 24"><path d="M3 12s3.5-6 9-6 9 6 9 6-3.5 6-9 6-9-6-9-6Z"/><circle cx="12" cy="12" r="2.8"/></svg>',
+  plus: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>',
+  check: '<svg viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>',
 };
 
 const state = {
@@ -29,8 +34,14 @@ const state = {
   featured: null,
   gameId: null,
   prevView: "home",
-  filter: "all",
+  collections: [],
+  // library filters, one per row (see FILTER_ROWS)
+  show: "all",
+  store: "",
+  genre: "",
+  collection: 0,
   sort: "recent",
+  libView: "grid",
   query: "",
   test: null,
 };
@@ -97,14 +108,14 @@ function setGames(list) {
 }
 
 function recentGames() {
-  return state.games.filter((g) => g.lastPlayed).sort((a, b) => b.lastPlayed - a.lastPlayed);
+  return state.games.filter((g) => g.lastPlayed && !g.hidden).sort((a, b) => b.lastPlayed - a.lastPlayed);
 }
 
 function pickFeatured() {
   if (state.featured && state.byId.has(state.featured)) return state.byId.get(state.featured);
   const want = state.settings.featured;
   if (want && state.byId.has(want)) return state.byId.get(want);
-  return recentGames()[0] || state.games.slice().sort((a, b) => a.sortName.localeCompare(b.sortName))[0] || null;
+  return recentGames()[0] || state.games.filter((g) => !g.hidden).sort((a, b) => a.sortName.localeCompare(b.sortName))[0] || null;
 }
 
 function updateGame(v) {
@@ -210,7 +221,7 @@ function actionsHtml(g, withDetails) {
   const fav = `<button class="pill ghost ${g.favorite ? "on" : ""}" data-act="fav" aria-pressed="${g.favorite}">${ICONS.heart}${g.favorite ? t("favorited") : t("favorite")}</button>`;
   const more = withDetails
     ? `<button class="pill ghost" data-act="details">${ICONS.info}${t("details")}</button>`
-    : `<button class="pill ghost" data-act="folder" ${g.installDir ? "" : "disabled"}>${ICONS.folder}${t("open.folder")}</button><button class="pill ghost" data-act="bg">${ICONS.image}${t("change.bg")}</button>`;
+    : `<button class="pill ghost" data-act="folder" ${g.installDir ? "" : "disabled"}>${ICONS.folder}${t("open.folder")}</button><button class="pill ghost" data-act="bg">${ICONS.image}${t("change.bg")}</button><button class="pill ghost" data-act="organize">${ICONS.stack}${t("organize")}${g.collections.length ? `<span class="pill-n">${g.collections.length}</span>` : ""}</button>`;
   return `<div class="actions">${play}${fav}${more}</div>`;
 }
 
@@ -263,6 +274,9 @@ async function act(action, id, btn) {
     try { await invoke("open_folder", { id }); } catch (e) { toast(t("error", { e }), true); }
   } else if (action === "bg") {
     openBackgrounds(id);
+  } else if (action === "organize") {
+    const r = btn.getBoundingClientRect();
+    openGameMenu(id, r.left, r.bottom + 8, false);
   }
 }
 
@@ -376,44 +390,88 @@ async function openBackgrounds(id) {
 
 function closeSheet() {
   $("#sheet").hidden = true;
+  $("#sheet .sheet").classList.remove("small");
 }
 $("#sheet").addEventListener("click", (e) => { if (e.target.id === "sheet") closeSheet(); });
 
 // ---------------------------------------------------------------- library
 
-const FILTERS = ["all", "favorites", "steam", "epic", "xbox", "cartucho", "other"];
-const SORTS = ["recent", "played", "az"];
+// Four rows of filters that add up: what to show, which store, which genre, which collection.
+const SHOWS = ["all", "favorites", "playing", "recent30", "never", "over10", "hidden"];
+const STORES = ["steam", "epic", "xbox", "cartucho", "other"];
+const SORTS = ["recent", "played", "az", "size"];
+const DAY = 86400;
 
-function filtered() {
-  const q = state.query.trim().toLowerCase();
-  let list = state.games.filter((g) => {
-    if (state.filter === "favorites" && !g.favorite) return false;
-    if (["steam", "epic", "xbox", "cartucho", "other"].includes(state.filter) && g.source !== state.filter) return false;
-    if (q && !g.name.toLowerCase().includes(q)) return false;
-    return true;
-  });
-  const byName = (a, b) => a.sortName.localeCompare(b.sortName);
-  if (state.sort === "az") list.sort(byName);
-  else if (state.sort === "played") list.sort((a, b) => b.minutes - a.minutes || byName(a, b));
-  else list.sort((a, b) => (b.lastPlayed || 0) - (a.lastPlayed || 0) || byName(a, b));
-  return list;
+function passShow(g, show) {
+  if (show === "hidden") return g.hidden;
+  if (g.hidden) return false;
+  if (show === "favorites") return g.favorite;
+  if (show === "playing") return g.running;
+  if (show === "recent30") return !!g.lastPlayed && g.lastPlayed >= Date.now() / 1000 - 30 * DAY;
+  if (show === "never") return !g.minutes && !g.lastPlayed;
+  if (show === "over10") return g.minutes >= 600;
+  return true;
 }
 
-function filterCount(f) {
-  if (f === "all") return state.games.length;
-  if (f === "favorites") return state.games.filter((g) => g.favorite).length;
-  return state.games.filter((g) => g.source === f).length;
+// the games that pass every row, with one row replaced by `over` (to count what a chip would give)
+function passing(over = {}) {
+  const f = { show: state.show, store: state.store, genre: state.genre, collection: state.collection, ...over };
+  const q = state.query.trim().toLowerCase();
+  return state.games.filter((g) =>
+    passShow(g, f.show) &&
+    (!f.store || g.source === f.store) &&
+    (!f.genre || g.genres.includes(f.genre)) &&
+    (!f.collection || g.collections.includes(f.collection)) &&
+    (!q || g.name.toLowerCase().includes(q)));
+}
+
+function sorted(list) {
+  const byName = (a, b) => a.sortName.localeCompare(b.sortName);
+  const by = {
+    az: byName,
+    played: (a, b) => b.minutes - a.minutes || byName(a, b),
+    size: (a, b) => (b.sizeBytes || 0) - (a.sizeBytes || 0) || byName(a, b),
+    source: (a, b) => STORES.indexOf(a.source) - STORES.indexOf(b.source) || byName(a, b),
+    recent: (a, b) => (b.lastPlayed || 0) - (a.lastPlayed || 0) || byName(a, b),
+  }[state.sort] || byName;
+  return list.sort(by);
+}
+
+function allGenres() {
+  const n = new Map();
+  for (const g of state.games) for (const x of g.genres) n.set(x, (n.get(x) || 0) + 1);
+  return [...n.keys()].sort((a, b) => a.localeCompare(b, LANG === "pt" ? "pt-BR" : "en"));
+}
+
+function chip(row, value, label, on, count, extra = "") {
+  return `<button class="chip ${count ? "" : "zero"}" role="tab" data-row="${row}" data-value="${esc(value)}" aria-selected="${on}" ${extra}>${label}<span class="n">${count}</span></button>`;
 }
 
 function renderFilters() {
-  const visible = FILTERS.filter((f) => {
-    if (f === "cartucho") return state.hasCartucho || filterCount(f) > 0;
-    if (f === "other") return state.settings.otherEnabled || filterCount(f) > 0;
-    return true;
+  // a stored choice that no longer exists falls back to "everything"
+  if (state.collection && !state.collections.some((c) => c.id === state.collection)) state.collection = 0;
+  const genres = allGenres();
+  if (state.genre && !genres.includes(state.genre)) state.genre = "";
+  const stores = STORES.filter((s) => {
+    if (s === "cartucho") return state.hasCartucho || state.games.some((g) => g.source === s);
+    if (s === "other") return state.settings.otherEnabled || state.games.some((g) => g.source === s);
+    return state.games.some((g) => g.source === s);
   });
-  if (!visible.includes(state.filter)) state.filter = "all";
-  $("#filters").innerHTML = visible.map((f) => `<button class="chip" role="tab" data-filter="${f}" aria-selected="${state.filter === f}">${t("filter." + f)}<span class="n">${filterCount(f)}</span></button>`).join("");
+  if (state.store && !stores.includes(state.store)) state.store = "";
+  const hiddenCount = state.games.filter((g) => g.hidden).length;
+  if (state.show === "hidden" && !hiddenCount) state.show = "all";
+
+  const shows = SHOWS.filter((s) => s !== "hidden" || hiddenCount);
+  const rows = [];
+  rows.push(["show", shows.map((s) => chip("show", s, t("filter." + s), state.show === s, passing({ show: s }).length)).join("")]);
+  if (stores.length > 1) rows.push(["store", stores.map((s) => chip("store", s, t("filter." + s), state.store === s, passing({ store: s }).length)).join("")]);
+  if (genres.length) rows.push(["genre", genres.map((x) => chip("genre", x, esc(x), state.genre === x, passing({ genre: x }).length)).join("")]);
+  const colls = state.collections.map((c) => chip("collection", c.id, esc(c.name), state.collection === c.id, passing({ collection: c.id }).length, `data-coll="${c.id}" title="${esc(t("coll.hint"))}"`)).join("");
+  rows.push(["collection", colls + `<button class="chip add" data-newcoll="1">${ICONS.plus}${t("coll.new")}</button>`]);
+  $("#frows").innerHTML = rows.map(([k, html]) => `<div class="frow"><span class="flabel">${t("row." + k)}</span><div class="pills">${html}</div></div>`).join("");
   $("#sorts").innerHTML = SORTS.map((s) => `<button data-sort="${s}" aria-pressed="${state.sort === s}">${t("sort." + s)}</button>`).join("");
+  document.querySelectorAll("#views [data-libview]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.libview === state.libView));
+  $("#size-wrap").hidden = state.libView !== "grid";
 }
 
 function coverHtml(g) {
@@ -425,29 +483,69 @@ function coverHtml(g) {
   return `<div class="cover">${card}${img}${fav}${live}</div>`;
 }
 
+const LIST_COLS = [["az", "col.name"], ["source", "col.source"], ["played", "col.played"], ["recent", "col.last"], ["size", "col.size"]];
+
 function renderLibrary() {
   renderFilters();
-  const list = filtered();
+  const list = sorted(passing());
   const n = list.length;
   $("#lib-count").textContent = n === 1 ? t("game.count1") : t("games.count", { n });
   $("#search").placeholder = t("search");
-  $("#grid").innerHTML = list.map((g) => `
+  const grid = $("#grid"), rows = $("#list");
+  grid.hidden = state.libView !== "grid";
+  rows.hidden = state.libView !== "list";
+  grid.style.setProperty("--capa", (state.settings.coverSize || 176) + "px");
+  if (state.libView === "grid") {
+    rows.innerHTML = "";
+    grid.innerHTML = list.map((g) => `
     <button class="card" data-open="${esc(g.id)}" title="${esc(g.name)}">
       ${coverHtml(g)}
       <span class="card-name">${esc(g.name)}</span>
       <span class="card-sub">${esc(g.minutes ? fmtPlayed(g.minutes) : t("src." + g.source))}</span>
     </button>`).join("");
+  } else {
+    grid.innerHTML = "";
+    const head = `<div class="lrow head">${["", ...LIST_COLS].map((c) => c ? `<button data-sortcol="${c[0]}" aria-pressed="${state.sort === c[0]}">${t(c[1])}</button>` : "<span></span>").join("")}</div>`;
+    rows.innerHTML = n ? head + list.map((g) => {
+      const thumb = g.art.cover
+        ? `<span class="thumb"><img src="${g.art.cover}" alt="" loading="lazy" decoding="async"></span>`
+        : `<span class="thumb" style="--cor:${g.color || "#5b6270"}">${esc(initials(g.name))}</span>`;
+      const marks = (g.favorite ? `<span class="mark fav">${ICONS.heartSolid}</span>` : "") + (g.running ? `<span class="badge" style="background:rgba(74,222,128,.18);color:var(--sucesso)">${t("playing")}</span>` : "");
+      return `<button class="lrow" data-open="${esc(g.id)}">${thumb}<span class="lname"><span>${esc(g.name)}</span>${marks}</span><span>${esc(sourceLabel(g))}</span><span class="num">${esc(g.minutes ? fmtPlayed(g.minutes) : "")}</span><span>${esc(g.lastPlayed ? fmtWhen(g.lastPlayed) : "")}</span><span class="num">${esc(fmtSize(g.sizeBytes))}</span></button>`;
+    }).join("") : "";
+  }
   const empty = $("#lib-empty");
   empty.hidden = n > 0;
   empty.textContent = state.games.length ? t("lib.none.filter") : t("lib.none");
 }
 
-$("#filters").addEventListener("click", (e) => {
-  const b = e.target.closest("[data-filter]");
+function saveFilters() {
+  saveSettings({ show: state.show, store: state.store, genre: state.genre, collection: state.collection });
+}
+
+$("#frows").addEventListener("click", (e) => {
+  if (e.target.closest("[data-newcoll]")) { askCollectionName(); return; }
+  const b = e.target.closest("[data-row]");
   if (!b) return;
-  state.filter = b.dataset.filter;
-  saveSettings({ filter: state.filter });
+  const row = b.dataset.row, v = b.dataset.value;
+  // a second click on a chip turns its row off
+  if (row === "show") state.show = state.show === v && v !== "all" ? "all" : v;
+  if (row === "store") state.store = state.store === v ? "" : v;
+  if (row === "genre") state.genre = state.genre === v ? "" : v;
+  if (row === "collection") state.collection = state.collection === Number(v) ? 0 : Number(v);
+  saveFilters();
   renderLibrary();
+});
+$("#frows").addEventListener("contextmenu", (e) => {
+  const b = e.target.closest("[data-coll]");
+  if (!b) return;
+  e.preventDefault();
+  const c = state.collections.find((x) => x.id === Number(b.dataset.coll));
+  if (!c) return;
+  openMenu(e.clientX, e.clientY, [
+    { label: t("coll.rename"), run: () => askCollectionName(c) },
+    { label: t("coll.delete"), bad: true, run: () => confirmDeleteCollection(c) },
+  ]);
 });
 $("#sorts").addEventListener("click", (e) => {
   const b = e.target.closest("[data-sort]");
@@ -456,18 +554,171 @@ $("#sorts").addEventListener("click", (e) => {
   saveSettings({ sort: state.sort });
   renderLibrary();
 });
+$("#list").addEventListener("click", (e) => {
+  const h = e.target.closest("[data-sortcol]");
+  if (h) {
+    state.sort = h.dataset.sortcol;
+    saveSettings({ sort: state.sort });
+    renderLibrary();
+  }
+});
+$("#views").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-libview]");
+  if (!b) return;
+  state.libView = b.dataset.libview;
+  saveSettings({ libraryView: state.libView });
+  renderLibrary();
+});
+let sizeTimer;
+$("#cover-size").addEventListener("input", (e) => {
+  const v = Number(e.target.value);
+  state.settings.coverSize = v;
+  $("#grid").style.setProperty("--capa", v + "px");
+  clearTimeout(sizeTimer);
+  sizeTimer = setTimeout(() => saveSettings({ coverSize: v }), 300);
+});
 let searchTimer;
 $("#search").addEventListener("input", (e) => {
   clearTimeout(searchTimer);
   searchTimer = setTimeout(() => { state.query = e.target.value; renderLibrary(); }, 60);
 });
-$("#grid").addEventListener("click", (e) => {
-  const c = e.target.closest("[data-open]");
-  if (!c) return;
-  state.gameId = c.dataset.open;
-  state.featured = c.dataset.open;
-  show("game");
-});
+for (const sel of ["#grid", "#list"]) {
+  $(sel).addEventListener("click", (e) => {
+    const c = e.target.closest("[data-open]");
+    if (!c) return;
+    state.gameId = c.dataset.open;
+    state.featured = c.dataset.open;
+    show("game");
+  });
+  $(sel).addEventListener("contextmenu", (e) => {
+    const c = e.target.closest("[data-open]");
+    if (!c) return;
+    e.preventDefault();
+    openGameMenu(c.dataset.open, e.clientX, e.clientY, true);
+  });
+}
+
+// ---------------------------------------------------------------- menu (right click, Collections button)
+
+function openMenu(x, y, items) {
+  const m = $("#menu");
+  m.innerHTML = items.map((it, i) => {
+    if (it.sep) return `<div class="msep"></div>`;
+    if (it.title) return `<div class="mtitle">${esc(it.title)}</div>`;
+    return `<button class="mitem ${it.bad ? "bad" : ""}" role="menuitem" data-i="${i}">${it.check !== undefined ? `<span class="mcheck ${it.check ? "on" : ""}">${it.check ? ICONS.check : ""}</span>` : it.icon ? `<span class="micon">${it.icon}</span>` : ""}<span>${esc(it.label)}</span></button>`;
+  }).join("");
+  m.hidden = false;
+  m.onclick = (e) => {
+    const b = e.target.closest("[data-i]");
+    if (!b) return;
+    const it = items[Number(b.dataset.i)];
+    if (!it.keep) closeMenu();
+    it.run();
+  };
+  // keep it inside the window
+  const r = m.getBoundingClientRect();
+  m.style.left = Math.max(8, Math.min(x, innerWidth - r.width - 8)) + "px";
+  m.style.top = Math.max(8, Math.min(y, innerHeight - r.height - 8)) + "px";
+}
+
+function closeMenu() {
+  $("#menu").hidden = true;
+}
+document.addEventListener("mousedown", (e) => { if (!$("#menu").hidden && !e.target.closest("#menu")) closeMenu(); });
+document.addEventListener("scroll", closeMenu, true);
+addEventListener("blur", closeMenu);
+// the page's own menu (Reload, Inspect) is not for this app
+document.addEventListener("contextmenu", (e) => { if (!e.target.closest("input")) e.preventDefault(); });
+
+function openGameMenu(id, x, y, full) {
+  const g = state.byId.get(id);
+  if (!g) return;
+  const items = [];
+  if (full) {
+    items.push({ label: t("play"), icon: ICONS.play, run: () => act("play", id) });
+    items.push({ label: g.favorite ? t("unfavorite") : t("favorite"), icon: ICONS.heart, run: () => act("fav", id) });
+    items.push({ sep: true });
+  }
+  items.push({ title: t("row.collection") });
+  for (const c of state.collections) {
+    const on = g.collections.includes(c.id);
+    items.push({ label: c.name, check: on, keep: true, run: async () => {
+      await shelfCall("set_collection", { id: c.id, game: id, on: !on });
+      openGameMenu(id, x, y, full);
+    } });
+  }
+  items.push({ label: t("coll.new") + "…", icon: ICONS.plus, run: () => askCollectionName(null, id) });
+  items.push({ sep: true });
+  items.push({ label: g.hidden ? t("menu.unhide") : t("menu.hide"), icon: g.hidden ? ICONS.eye : ICONS.eyeOff, run: () => setHidden(id, !g.hidden) });
+  openMenu(x, y, items);
+}
+
+async function setHidden(id, on) {
+  try {
+    const v = await invoke("set_hidden", { id, on });
+    updateGame(v);
+    if (on && state.featured === id) state.featured = null;
+    toast(t(on ? "hidden.toast" : "shown.toast", { name: v.name }));
+    refreshVisible();
+  } catch (e) { toast(t("error", { e }), true); }
+}
+
+// collection calls answer with every collection and game again
+async function shelfCall(cmd, args) {
+  try {
+    const r = await invoke(cmd, args);
+    state.collections = r.collections;
+    setGames(r.games);
+    refreshVisible();
+    return r;
+  } catch (e) {
+    const s = String(e);
+    toast(s === "exists" ? t("coll.exists") : s === "empty name" ? t("coll.empty") : t("error", { e }), true);
+    return null;
+  }
+}
+
+// a small sheet with one field: new collection (optionally with a game in it) or a new name for one
+function askCollectionName(coll = null, gameId = null) {
+  const wrap = $("#sheet"), sheet = $("#sheet .sheet");
+  wrap.hidden = false;
+  sheet.classList.add("small");
+  sheet.innerHTML = `
+    <div class="sheet-head"><h2>${coll ? t("coll.rename.title", { name: coll.name }) : t("coll.new")}</h2></div>
+    <form class="field" id="coll-form">
+      <input id="coll-name" maxlength="60" autocomplete="off" spellcheck="false" placeholder="${t("coll.placeholder")}" value="${coll ? esc(coll.name) : ""}">
+      <button class="pill primary small" type="submit">${coll ? t("save") : t("coll.create")}</button>
+      <button class="pill ghost small" type="button" id="sheet-close">${t("cancel")}</button>
+    </form>`;
+  const input = $("#coll-name");
+  input.focus();
+  input.select();
+  $("#sheet-close").onclick = closeSheet;
+  $("#coll-form").onsubmit = async (e) => {
+    e.preventDefault();
+    const name = input.value.trim();
+    if (!name) { toast(t("coll.empty"), true); return; }
+    const r = coll
+      ? await shelfCall("rename_collection", { id: coll.id, name })
+      : await shelfCall("create_collection", { name, game: gameId });
+    if (r) {
+      closeSheet();
+      if (!coll && gameId) toast(t("coll.added", { name: state.byId.get(gameId)?.name || "", coll: name }));
+    }
+  };
+}
+
+function confirmDeleteCollection(c) {
+  const wrap = $("#sheet"), sheet = $("#sheet .sheet");
+  wrap.hidden = false;
+  sheet.classList.add("small");
+  sheet.innerHTML = `
+    <div class="sheet-head"><h2>${t("coll.delete")}</h2></div>
+    <p class="status">${esc(t("coll.delete.confirm", { name: c.name }))}</p>
+    <div class="actions" style="margin-top:var(--e4)"><button class="pill primary small danger" id="coll-del">${t("delete")}</button><button class="pill ghost small" id="sheet-close">${t("cancel")}</button></div>`;
+  $("#sheet-close").onclick = closeSheet;
+  $("#coll-del").onclick = async () => { if (await shelfCall("delete_collection", { id: c.id })) closeSheet(); };
+}
 
 // ---------------------------------------------------------------- settings
 
@@ -635,12 +886,14 @@ function applyStaticTexts() {
 
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
-    if (!$("#sheet").hidden) closeSheet();
+    if (!$("#menu").hidden) closeMenu();
+    else if (!$("#sheet").hidden) closeSheet();
     else if (state.view === "game") show(state.prevView || "library");
     else if (state.view === "settings") show(state.prevView || "home");
     return;
   }
   const typing = e.target.tagName === "INPUT";
+  if (!$("#sheet").hidden) return;
   if ((e.key === "/" && !typing) || (e.key.toLowerCase() === "f" && e.ctrlKey)) {
     e.preventDefault();
     if (state.view !== "library") show("library");
@@ -655,14 +908,27 @@ document.addEventListener("visibilitychange", () => invoke("usage_visible", { on
 async function start() {
   const b = await invoke("boot");
   setGames(b.games);
+  state.collections = b.collections;
   state.settings = b.settings;
   state.version = b.version;
   state.hasCartucho = b.hasCartucho;
   state.hasKey = b.hasKey;
   state.dataDir = b.dataDir;
   state.test = b.test;
-  state.filter = b.settings.filter || "all";
-  state.sort = SORTS.includes(b.settings.sort) ? b.settings.sort : "recent";
+  // 1.1 kept one filter; it moves to its row once
+  const old = b.settings.filter;
+  if (old && old !== "all") {
+    if (STORES.includes(old)) b.settings.store = old;
+    if (old === "favorites") b.settings.show = "favorites";
+    saveSettings({ filter: "all", store: b.settings.store, show: b.settings.show });
+  }
+  state.show = SHOWS.includes(b.settings.show) ? b.settings.show : "all";
+  state.store = b.settings.store || "";
+  state.genre = b.settings.genre || "";
+  state.collection = b.settings.collection || 0;
+  state.libView = b.settings.libraryView === "list" ? "list" : "grid";
+  $("#cover-size").value = b.settings.coverSize || 176;
+  state.sort = [...SORTS, "source"].includes(b.settings.sort) ? b.settings.sort : "recent";
   setLanguage(b.settings.language);
   applyStaticTexts();
   $("#usage").hidden = !b.settings.showUsage;

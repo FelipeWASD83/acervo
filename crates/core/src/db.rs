@@ -1,5 +1,5 @@
-//! Local SQLite database: play sessions counted by the watcher and what the person set per game (favourite, chosen
-//! background, chosen .exe). WAL journal, written by the tray watcher and the app at the same time; a dated copy is
+//! Local SQLite database: play sessions counted by the watcher, what the person set per game (favourite, hidden,
+//! chosen background, chosen .exe) and the collections they made. WAL journal, written by the tray watcher and the app at the same time; a dated copy is
 //! kept every day so the hours are never lost.
 
 use rusqlite::{params, Connection, OptionalExtension};
@@ -28,8 +28,16 @@ pub struct Session {
 #[serde(rename_all = "camelCase")]
 pub struct Meta {
     pub favorite: bool,
+    pub hidden: bool,
     pub background: Option<String>,
     pub exe: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct Collection {
+    pub id: i64,
+    pub name: String,
+    pub games: Vec<String>,
 }
 
 impl Db {
@@ -59,8 +67,27 @@ impl Db {
                 favorite INTEGER NOT NULL DEFAULT 0,
                 background TEXT,
                 exe TEXT
+            );
+            CREATE TABLE IF NOT EXISTS collections(
+                id INTEGER PRIMARY KEY,
+                name TEXT NOT NULL,
+                created INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE IF NOT EXISTS collection_games(
+                collection_id INTEGER NOT NULL,
+                game_id TEXT NOT NULL,
+                PRIMARY KEY(collection_id, game_id)
             );",
         )?;
+        // 1.2.0 added "hidden"; the app and the tray watcher may both get here first
+        let has_hidden = conn.prepare("SELECT 1 FROM pragma_table_info('meta') WHERE name = 'hidden'")?.exists([])?;
+        if !has_hidden {
+            if let Err(e) = conn.execute("ALTER TABLE meta ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0", []) {
+                if !e.to_string().contains("duplicate column") {
+                    return Err(e);
+                }
+            }
+        }
         Ok(Db { conn })
     }
 
@@ -104,9 +131,12 @@ impl Db {
     }
 
     pub fn meta_all(&self) -> rusqlite::Result<HashMap<String, Meta>> {
-        let mut st = self.conn.prepare("SELECT game_id, favorite, background, exe FROM meta")?;
+        let mut st = self.conn.prepare("SELECT game_id, favorite, background, exe, hidden FROM meta")?;
         let rows = st.query_map([], |r| {
-            Ok((r.get::<_, String>(0)?, Meta { favorite: r.get::<_, i64>(1)? != 0, background: r.get(2)?, exe: r.get(3)? }))
+            Ok((
+                r.get::<_, String>(0)?,
+                Meta { favorite: r.get::<_, i64>(1)? != 0, background: r.get(2)?, exe: r.get(3)?, hidden: r.get::<_, i64>(4)? != 0 },
+            ))
         })?;
         rows.collect()
     }
@@ -114,8 +144,8 @@ impl Db {
     pub fn meta(&self, game_id: &str) -> rusqlite::Result<Meta> {
         Ok(self
             .conn
-            .query_row("SELECT favorite, background, exe FROM meta WHERE game_id = ?1", [game_id], |r| {
-                Ok(Meta { favorite: r.get::<_, i64>(0)? != 0, background: r.get(1)?, exe: r.get(2)? })
+            .query_row("SELECT favorite, background, exe, hidden FROM meta WHERE game_id = ?1", [game_id], |r| {
+                Ok(Meta { favorite: r.get::<_, i64>(0)? != 0, background: r.get(1)?, exe: r.get(2)?, hidden: r.get::<_, i64>(3)? != 0 })
             })
             .optional()?
             .unwrap_or_default())
@@ -129,6 +159,59 @@ impl Db {
     pub fn set_favorite(&self, game_id: &str, on: bool) -> rusqlite::Result<()> {
         self.ensure(game_id)?;
         self.conn.execute("UPDATE meta SET favorite = ?2 WHERE game_id = ?1", params![game_id, on as i64])?;
+        Ok(())
+    }
+
+    /// Hidden games stay out of the shelf (they still count hours); the library has a filter to bring them back.
+    pub fn set_hidden(&self, game_id: &str, on: bool) -> rusqlite::Result<()> {
+        self.ensure(game_id)?;
+        self.conn.execute("UPDATE meta SET hidden = ?2 WHERE game_id = ?1", params![game_id, on as i64])?;
+        Ok(())
+    }
+
+    /// Every collection with its games, by name.
+    pub fn collections(&self) -> rusqlite::Result<Vec<Collection>> {
+        let mut st = self.conn.prepare(
+            "SELECT c.id, c.name, g.game_id FROM collections c LEFT JOIN collection_games g ON g.collection_id = c.id
+             ORDER BY c.name COLLATE NOCASE, c.id, g.game_id",
+        )?;
+        let rows = st.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<String>>(2)?)))?;
+        let mut out: Vec<Collection> = Vec::new();
+        for row in rows {
+            let (id, name, game) = row?;
+            if out.last().map(|c| c.id) != Some(id) {
+                out.push(Collection { id, name, games: vec![] });
+            }
+            if let Some(g) = game {
+                out.last_mut().unwrap().games.push(g);
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn create_collection(&self, name: &str) -> rusqlite::Result<i64> {
+        self.conn.execute("INSERT INTO collections(name, created) VALUES(?1, ?2)", params![name, crate::util::now_secs()])?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    pub fn rename_collection(&self, id: i64, name: &str) -> rusqlite::Result<()> {
+        self.conn.execute("UPDATE collections SET name = ?2 WHERE id = ?1", params![id, name])?;
+        Ok(())
+    }
+
+    /// The collection goes; its games stay on the shelf.
+    pub fn delete_collection(&self, id: i64) -> rusqlite::Result<()> {
+        self.conn.execute("DELETE FROM collection_games WHERE collection_id = ?1", [id])?;
+        self.conn.execute("DELETE FROM collections WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
+    pub fn set_in_collection(&self, id: i64, game_id: &str, on: bool) -> rusqlite::Result<()> {
+        if on {
+            self.conn.execute("INSERT OR IGNORE INTO collection_games(collection_id, game_id) VALUES(?1, ?2)", params![id, game_id])?;
+        } else {
+            self.conn.execute("DELETE FROM collection_games WHERE collection_id = ?1 AND game_id = ?2", params![id, game_id])?;
+        }
         Ok(())
     }
 
@@ -200,6 +283,37 @@ mod tests {
         assert_eq!(m.background.as_deref(), Some("sgdb:42"));
         assert!(db.daily_backup(&tmp.path().join("b"), 3).unwrap().is_some());
         assert!(db.daily_backup(&tmp.path().join("b"), 3).unwrap().is_none());
+    }
+
+    #[test]
+    fn hidden_and_collections() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("t.db");
+        {
+            // a 1.1 database without the "hidden" column gets it on open
+            let c = Connection::open(&path).unwrap();
+            c.execute_batch("CREATE TABLE meta(game_id TEXT PRIMARY KEY, favorite INTEGER NOT NULL DEFAULT 0, background TEXT, exe TEXT); INSERT INTO meta(game_id, favorite) VALUES('epic:a', 1);").unwrap();
+        }
+        let db = Db::open_at(&path).unwrap();
+        let db2 = Db::open_at(&path).unwrap();
+        assert!(db.meta("epic:a").unwrap().favorite);
+        db.set_hidden("epic:a", true).unwrap();
+        assert!(db2.meta_all().unwrap()["epic:a"].hidden);
+        let b = db.create_collection("Zumbis").unwrap();
+        let a = db.create_collection("aventura").unwrap();
+        db.set_in_collection(b, "epic:a", true).unwrap();
+        db.set_in_collection(b, "epic:a", true).unwrap();
+        db.set_in_collection(b, "steam:2", true).unwrap();
+        let cs = db.collections().unwrap();
+        assert_eq!(cs.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["aventura", "Zumbis"]);
+        assert_eq!(cs[0].games.len(), 0);
+        assert_eq!(cs[1].games, ["epic:a", "steam:2"]);
+        db.set_in_collection(b, "steam:2", false).unwrap();
+        db.rename_collection(a, "Aventura").unwrap();
+        db.delete_collection(b).unwrap();
+        let cs = db.collections().unwrap();
+        assert_eq!((cs.len(), cs[0].name.as_str()), (1, "Aventura"));
+        assert!(db.meta("epic:a").unwrap().hidden);
     }
 
     #[test]

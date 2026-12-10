@@ -35,17 +35,46 @@ window.runTest = async function (mode) {
       if (withArt) { state.gameId = withArt.id; show("game"); await sleep(1200); await shot("2-game"); }
       if (withArt) { openBackgrounds(withArt.id); await sleep(1500); await shot("3-game-backgrounds"); closeSheet(); }
       show("library");
-      for (const f of FILTERS) {
-        if (!document.querySelector(`[data-filter="${f}"]`)) { report.errors.push("filter not shown: " + f); continue; }
-        state.filter = f;
+      const lib = document.getElementById("library");
+      const libShot = async (name, set) => {
+        Object.assign(state, { show: "all", store: "", genre: "", collection: 0, libView: "grid" }, set);
         renderLibrary();
-        document.getElementById("library").scrollTop = 0;
-        await shot("4-library-" + f);
-        if (f === "all") {
-          const imgs = [...document.querySelectorAll(".cover img")];
-          report.coverImgs = { total: imgs.length, ok: imgs.filter((i) => i.classList.contains("ok")).length, complete: imgs.filter((i) => i.complete).length, decoded: imgs.filter((i) => i.naturalWidth > 0).length, first: imgs[0] && imgs[0].src };
-        }
+        lib.scrollTop = 0;
+        await shot("4-library-" + name);
+      };
+      await libShot("all", {});
+      {
+        const imgs = [...document.querySelectorAll(".cover img")];
+        report.coverImgs = { total: imgs.length, ok: imgs.filter((i) => i.classList.contains("ok")).length, complete: imgs.filter((i) => i.complete).length, decoded: imgs.filter((i) => i.naturalWidth > 0).length, first: imgs[0] && imgs[0].src };
       }
+      for (const st of STORES) if (document.querySelector(`[data-row="store"][data-value="${st}"]`)) await libShot(st, { store: st });
+      for (const sh of ["favorites", "never", "over10"]) await libShot(sh, { show: sh });
+      report.genres = allGenres();
+      if (report.genres.length) await libShot("genre", { genre: report.genres[0] });
+      await libShot("list", { libView: "list" });
+      state.settings.coverSize = 264;
+      await libShot("big-covers", {});
+      state.settings.coverSize = 176;
+      // a throwaway collection with three games, shown and then deleted (test data folder only)
+      const three = state.games.filter((g) => g.art.cover).slice(0, 3).map((g) => g.id);
+      const made = await invoke("create_collection", { name: "Teste " + Date.now(), game: three[0] });
+      for (const id of three.slice(1)) await invoke("set_collection", { id: made.created, game: id, on: true });
+      const r = await invoke("set_collection", { id: made.created, game: three[0], on: true });
+      state.collections = r.collections; setGames(r.games);
+      await libShot("collection", { collection: made.created });
+      const first = document.querySelector("#grid .card");
+      if (first) {
+        const rc = first.getBoundingClientRect();
+        openGameMenu(first.dataset.open, rc.left + rc.width / 2, rc.top + 80, true);
+        await shot("7-menu");
+        closeMenu();
+      }
+      askCollectionName();
+      await shot("8-new-collection");
+      closeSheet();
+      const back = await invoke("delete_collection", { id: made.created });
+      state.collections = back.collections; setGames(back.games);
+      report.collectionsLeft = back.collections.length;
       show("settings");
       await shot("5-settings");
       // the "Outros" game page shows the executable chooser
@@ -81,7 +110,7 @@ window.runTest = async function (mode) {
       let k = 0, next = 0;
       await measure("home", total / 2, (now) => { if (now > next && ids.length) { feature(ids[k++ % ids.length]); next = now + 900; } });
       show("library");
-      state.filter = "all";
+      Object.assign(state, { show: "all", store: "", genre: "", collection: 0, libView: "grid" });
       renderLibrary();
       const lib = document.getElementById("library");
       await sleep(800);

@@ -20,6 +20,7 @@ type St<'a> = State<'a, Arc<AppState>>;
 #[serde(rename_all = "camelCase")]
 pub struct Boot {
     games: Vec<GameView>,
+    collections: Vec<CollectionView>,
     settings: Settings,
     version: &'static str,
     has_cartucho: bool,
@@ -32,6 +33,7 @@ pub struct Boot {
 pub fn boot(st: St<'_>) -> Boot {
     Boot {
         games: st.views(),
+        collections: collection_views(&st),
         settings: st.settings.lock().unwrap().clone(),
         version: env!("CARGO_PKG_VERSION"),
         has_cartucho: acervo_core::cartucho::data_dir().is_some(),
@@ -80,6 +82,75 @@ pub fn set_favorite(st: St<'_>, id: String, on: bool) -> Result<GameView, String
     view_or_err(&st, &id)
 }
 
+#[tauri::command]
+pub fn set_hidden(st: St<'_>, id: String, on: bool) -> Result<GameView, String> {
+    st.with_db(|d| d.set_hidden(&id, on))?;
+    view_or_err(&st, &id)
+}
+
+#[derive(Serialize)]
+pub struct CollectionView {
+    id: i64,
+    name: String,
+}
+
+fn collection_views(st: &AppState) -> Vec<CollectionView> {
+    st.collections().into_iter().map(|c| CollectionView { id: c.id, name: c.name }).collect()
+}
+
+/// After any change to collections the page gets every collection and every game again (a few ms).
+#[derive(Serialize)]
+pub struct Shelf {
+    collections: Vec<CollectionView>,
+    games: Vec<GameView>,
+    created: Option<i64>,
+}
+
+fn shelf(st: &AppState, created: Option<i64>) -> Shelf {
+    Shelf { collections: collection_views(st), games: st.views(), created }
+}
+
+fn collection_name(st: &AppState, name: &str, except: Option<i64>) -> Result<String, String> {
+    let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+    if name.is_empty() {
+        return Err("empty name".into());
+    }
+    let name: String = name.chars().take(60).collect();
+    if st.collections().iter().any(|c| Some(c.id) != except && c.name.to_lowercase() == name.to_lowercase()) {
+        return Err("exists".into());
+    }
+    Ok(name)
+}
+
+#[tauri::command]
+pub fn create_collection(st: St<'_>, name: String, game: Option<String>) -> Result<Shelf, String> {
+    let name = collection_name(&st, &name, None)?;
+    let id = st.with_db(|d| d.create_collection(&name))?;
+    if let Some(g) = game {
+        st.with_db(|d| d.set_in_collection(id, &g, true))?;
+    }
+    Ok(shelf(&st, Some(id)))
+}
+
+#[tauri::command]
+pub fn rename_collection(st: St<'_>, id: i64, name: String) -> Result<Shelf, String> {
+    let name = collection_name(&st, &name, Some(id))?;
+    st.with_db(|d| d.rename_collection(id, &name))?;
+    Ok(shelf(&st, None))
+}
+
+#[tauri::command]
+pub fn delete_collection(st: St<'_>, id: i64) -> Result<Shelf, String> {
+    st.with_db(|d| d.delete_collection(id))?;
+    Ok(shelf(&st, None))
+}
+
+#[tauri::command]
+pub fn set_collection(st: St<'_>, id: i64, game: String, on: bool) -> Result<Shelf, String> {
+    st.with_db(|d| d.set_in_collection(id, &game, on))?;
+    Ok(shelf(&st, None))
+}
+
 #[derive(Serialize)]
 pub struct Details {
     description: Option<String>,
@@ -88,24 +159,8 @@ pub struct Details {
 #[tauri::command(async)]
 pub fn details(st: St<'_>, id: String) -> Result<Details, String> {
     let g = st.game(&id).ok_or("game not found")?;
-    let lang = st.settings.lock().unwrap().language.clone();
-    let pt = match lang.as_str() {
-        "pt" => true,
-        "en" => false,
-        _ => is_portuguese_system(),
-    };
+    let pt = details::is_pt(&st.settings.lock().unwrap().language);
     Ok(Details { description: details::description(&g, pt) })
-}
-
-fn is_portuguese_system() -> bool {
-    #[cfg(windows)]
-    {
-        (unsafe { windows::Win32::Globalization::GetUserDefaultUILanguage() } & 0x3ff) == 0x16
-    }
-    #[cfg(not(windows))]
-    {
-        false
-    }
 }
 
 #[derive(Serialize)]
@@ -337,6 +392,12 @@ pub fn save_settings(app: AppHandle, st: St<'_>, patch: Value) -> Result<Setting
         watch::rewatch();
     }
     if before.language != after.language {
+        let pt = details::is_pt(&after.language);
+        let games = st.snap.read().unwrap().games.clone();
+        *st.genres.write().unwrap() = details::load_genres(&games, pt);
+        if !st.opts.is_bench() {
+            details::start_genre_worker(app.clone(), st.inner().clone());
+        }
         let _ = app.emit("games", st.views());
     }
     Ok(after)
