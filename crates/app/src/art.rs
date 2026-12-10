@@ -1,0 +1,484 @@
+//! Art for every game: what the stores keep on disk comes first (Steam's library cache, the cartucho cover, the Xbox
+//! logo), then SteamGridDB (only with the person's key) and the store's own pictures (Epic catalog), saved in
+//! ~/.acervo/art/<game>/. Images reach the page through the art:// protocol, which only serves files this module
+//! resolved for a game id, never a path that comes from the page. The accent colour of each game is taken from its
+//! background here and kept in colors.json.
+
+use crate::state::{AppState, ArtView};
+use acervo_core::db::Meta;
+use acervo_core::model::{Game, Source};
+use acervo_core::{paths, settings, util};
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::Duration;
+use tauri::{AppHandle, Emitter};
+
+pub const KINDS: [&str; 4] = ["cover", "hero", "logo", "icon"];
+const SGDB: &str = "https://www.steamgriddb.com/api/v2";
+/// A game SteamGridDB did not know is asked again only after this long.
+const RETRY_SECS: i64 = 7 * 24 * 3600;
+
+#[derive(Serialize, Deserialize, Default, Clone)]
+struct Tried {
+    #[serde(default)]
+    sgdb_id: Option<u64>,
+    #[serde(default)]
+    sgdb_at: i64,
+    #[serde(default)]
+    store_at: i64,
+}
+
+#[derive(Serialize, Deserialize, Default)]
+struct Index {
+    #[serde(default)]
+    tried: HashMap<String, Tried>,
+    /// path -> (mtime, "#rrggbb")
+    #[serde(default)]
+    colors: HashMap<String, (i64, String)>,
+}
+
+/// Background choices offered on the game page, by key, kept so a choice can be applied by key only.
+#[derive(Clone, Debug)]
+pub struct BgOption {
+    pub key: String,
+    pub thumb: PathBuf,
+    /// file to use, or the SteamGridDB address to download when chosen
+    pub full: BgSource,
+}
+
+#[derive(Clone, Debug)]
+pub enum BgSource {
+    File(PathBuf),
+    Remote(String),
+}
+
+pub struct ArtStore {
+    index: Mutex<Index>,
+    options: Mutex<HashMap<String, Vec<BgOption>>>,
+    queue: Mutex<VecDeque<String>>,
+    queued: Mutex<HashSet<String>>,
+    wake: Condvar,
+}
+
+fn index_file() -> PathBuf {
+    paths::art_dir().join("index.json")
+}
+
+pub fn game_dir(id: &str) -> PathBuf {
+    paths::art_dir().join(util::safe_id(id))
+}
+
+/// First file in `dir` whose name (without extension) is `stem`.
+fn find_file(dir: &Path, stem: &str) -> Option<PathBuf> {
+    let rd = std::fs::read_dir(dir).ok()?;
+    rd.flatten().map(|e| e.path()).find(|p| p.is_file() && p.file_stem().is_some_and(|s| s.eq_ignore_ascii_case(stem)))
+}
+
+fn existing(p: &Option<String>) -> Option<PathBuf> {
+    p.as_ref().map(PathBuf::from).filter(|p| p.is_file())
+}
+
+/// The file for one kind of art, in order of preference.
+pub fn resolve(g: &Game, m: &Meta, kind: &str) -> Option<PathBuf> {
+    let dir = game_dir(&g.id);
+    let local = match kind {
+        "cover" => existing(&g.local_art.cover),
+        "hero" => existing(&g.local_art.hero),
+        "logo" => existing(&g.local_art.logo),
+        "icon" => existing(&g.local_art.icon),
+        _ => None,
+    };
+    let chosen_bg = if kind == "hero" { m.background.as_ref().map(PathBuf::from).filter(|p| p.is_file()) } else { None };
+    chosen_bg
+        .or(local)
+        .or_else(|| find_file(&dir, &format!("sgdb-{kind}")))
+        .or_else(|| find_file(&dir, &format!("store-{kind}")))
+        .or_else(|| match kind {
+            // the cartucho keeps one square cover; it stands in for the icon and, without anything else, the cover
+            "cover" | "icon" => existing(&g.local_art.square),
+            "hero" => existing(&g.local_art.cover).or_else(|| find_file(&dir, "sgdb-cover")).or_else(|| find_file(&dir, "store-cover")),
+            _ => None,
+        })
+}
+
+fn stamp(p: &Path) -> i64 {
+    util::mtime(p).unwrap_or(0)
+}
+
+fn url(id: &str, kind: &str, p: &Path) -> String {
+    format!("http://art.localhost/{}/{}?v={}", urlencoding::encode(id), kind, stamp(p))
+}
+
+impl ArtStore {
+    pub fn load() -> ArtStore {
+        ArtStore {
+            index: Mutex::new(util::read_json(&index_file()).unwrap_or_default()),
+            options: Default::default(),
+            queue: Default::default(),
+            queued: Default::default(),
+            wake: Condvar::new(),
+        }
+    }
+
+    fn save_index(&self) {
+        let idx = self.index.lock().unwrap();
+        if let Ok(bytes) = serde_json::to_vec(&*idx) {
+            let _ = std::fs::create_dir_all(paths::art_dir());
+            let _ = util::write_atomic(&index_file(), &bytes);
+        }
+    }
+
+    pub fn view(&self, g: &Game, m: &Meta) -> (ArtView, Option<String>) {
+        let mut v = ArtView::default();
+        let mut hero_or_cover = None;
+        for kind in KINDS {
+            if let Some(p) = resolve(g, m, kind) {
+                let u = Some(url(&g.id, kind, &p));
+                match kind {
+                    "cover" => v.cover = u,
+                    "hero" => v.hero = u,
+                    "logo" => v.logo = u,
+                    _ => v.icon = u,
+                }
+                if kind == "hero" || (kind == "cover" && hero_or_cover.is_none()) {
+                    hero_or_cover = Some(p);
+                }
+            }
+        }
+        let color = hero_or_cover.and_then(|p| self.cached_color(&p));
+        (v, color)
+    }
+
+    fn cached_color(&self, p: &Path) -> Option<String> {
+        let key = p.to_string_lossy().to_string();
+        let idx = self.index.lock().unwrap();
+        idx.colors.get(&key).filter(|(m, _)| *m == stamp(p)).map(|(_, c)| c.clone())
+    }
+
+    /// Computes and keeps the colour of a picture. Returns true when it was not known yet.
+    fn ensure_color(&self, p: &Path) -> bool {
+        if self.cached_color(p).is_some() {
+            return false;
+        }
+        let Some(c) = dominant_color(p) else { return false };
+        self.index.lock().unwrap().colors.insert(p.to_string_lossy().to_string(), (stamp(p), c));
+        true
+    }
+
+    pub fn enqueue(&self, ids: impl IntoIterator<Item = String>) {
+        let mut q = self.queue.lock().unwrap();
+        let mut seen = self.queued.lock().unwrap();
+        for id in ids {
+            if seen.insert(id.clone()) {
+                q.push_back(id);
+            }
+        }
+        self.wake.notify_all();
+    }
+
+    /// A new SteamGridDB key: games it did not find before are asked again.
+    pub fn forget_sgdb_tries(&self) {
+        for t in self.index.lock().unwrap().tried.values_mut() {
+            t.sgdb_at = 0;
+        }
+        self.save_index();
+    }
+
+    pub fn options(&self, id: &str) -> Vec<BgOption> {
+        self.options.lock().unwrap().get(id).cloned().unwrap_or_default()
+    }
+
+    pub fn set_options(&self, id: &str, opts: Vec<BgOption>) {
+        self.options.lock().unwrap().insert(id.to_string(), opts);
+    }
+
+    pub fn sgdb_id(&self, g: &Game, key: &str) -> Option<u64> {
+        if let Some(id) = self.index.lock().unwrap().tried.get(&g.id).and_then(|t| t.sgdb_id) {
+            return Some(id);
+        }
+        let id = sgdb_game_id(key, g)?;
+        self.index.lock().unwrap().tried.entry(g.id.clone()).or_default().sgdb_id = Some(id);
+        self.save_index();
+        Some(id)
+    }
+}
+
+/// art://<id>/<kind> and art://<id>/opt/<n> (background choices). Anything else is a 404.
+pub fn serve(st: &AppState, path: &str) -> tauri::http::Response<Vec<u8>> {
+    let not_found = || tauri::http::Response::builder().status(404).body(Vec::new()).unwrap();
+    let mut parts = path.trim_start_matches('/').splitn(3, '/');
+    let (Some(id), Some(kind)) = (parts.next(), parts.next()) else { return not_found() };
+    let id = urlencoding::decode(id).map(|s| s.into_owned()).unwrap_or_default();
+    let file = if kind == "opt" {
+        let n: usize = parts.next().and_then(|n| n.parse().ok()).unwrap_or(usize::MAX);
+        st.art.options(&id).get(n).map(|o| o.thumb.clone())
+    } else if KINDS.contains(&kind) {
+        st.game(&id).and_then(|g| resolve(&g, &st.meta(&id), kind))
+    } else {
+        None
+    };
+    let Some(file) = file else { return not_found() };
+    let Ok(bytes) = std::fs::read(&file) else { return not_found() };
+    tauri::http::Response::builder()
+        .header("Content-Type", mime_of(&file))
+        .header("Cache-Control", "max-age=31536000, immutable")
+        .body(bytes)
+        .unwrap()
+}
+
+fn mime_of(p: &Path) -> &'static str {
+    match p.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).as_deref() {
+        Some("png") => "image/png",
+        Some("webp") => "image/webp",
+        Some("ico") => "image/x-icon",
+        Some("gif") => "image/gif",
+        _ => "image/jpeg",
+    }
+}
+
+// ---------------------------------------------------------------- colour
+
+/// A colour from the picture that works as an accent on the dark interface: the average of its most saturated
+/// pixels, moved to a lightness that reads well on near-black.
+pub fn dominant_color(p: &Path) -> Option<String> {
+    let img = image::ImageReader::open(p).ok()?.with_guessed_format().ok()?.decode().ok()?;
+    let small = img.thumbnail(64, 64).to_rgb8();
+    let mut px: Vec<(f32, [f32; 3])> = small
+        .pixels()
+        .map(|p| {
+            let [r, g, b] = p.0.map(|c| c as f32 / 255.0);
+            let (mx, mn) = (r.max(g).max(b), r.min(g).min(b));
+            let sat = if mx > 0.0 { (mx - mn) / mx } else { 0.0 };
+            // vivid and not too dark or blown out counts more
+            let w = sat * (1.0 - (mx - 0.65).abs());
+            (w, [r, g, b])
+        })
+        .collect();
+    if px.is_empty() {
+        return None;
+    }
+    px.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let top = &px[..(px.len() / 5).max(1)];
+    let total: f32 = top.iter().map(|(w, _)| w.max(0.001)).sum();
+    let mut c = [0f32; 3];
+    for (w, rgb) in top {
+        for i in 0..3 {
+            c[i] += rgb[i] * w.max(0.001) / total;
+        }
+    }
+    let (h, s, _) = rgb_to_hsl(c);
+    // grey pictures get the app's own ember colour instead of a muddy grey
+    if s < 0.18 {
+        return None;
+    }
+    let rgb = hsl_to_rgb(h, s.clamp(0.45, 0.85), 0.64);
+    Some(format!("#{:02x}{:02x}{:02x}", (rgb[0] * 255.0) as u8, (rgb[1] * 255.0) as u8, (rgb[2] * 255.0) as u8))
+}
+
+fn rgb_to_hsl([r, g, b]: [f32; 3]) -> (f32, f32, f32) {
+    let (mx, mn) = (r.max(g).max(b), r.min(g).min(b));
+    let l = (mx + mn) / 2.0;
+    if mx == mn {
+        return (0.0, 0.0, l);
+    }
+    let d = mx - mn;
+    let s = if l > 0.5 { d / (2.0 - mx - mn) } else { d / (mx + mn) };
+    let h = if mx == r {
+        (g - b) / d + if g < b { 6.0 } else { 0.0 }
+    } else if mx == g {
+        (b - r) / d + 2.0
+    } else {
+        (r - g) / d + 4.0
+    } / 6.0;
+    (h, s, l)
+}
+
+fn hsl_to_rgb(h: f32, s: f32, l: f32) -> [f32; 3] {
+    let q = if l < 0.5 { l * (1.0 + s) } else { l + s - l * s };
+    let p = 2.0 * l - q;
+    let f = |mut t: f32| {
+        if t < 0.0 {
+            t += 1.0;
+        }
+        if t > 1.0 {
+            t -= 1.0;
+        }
+        if t < 1.0 / 6.0 {
+            p + (q - p) * 6.0 * t
+        } else if t < 0.5 {
+            q
+        } else if t < 2.0 / 3.0 {
+            p + (q - p) * (2.0 / 3.0 - t) * 6.0
+        } else {
+            p
+        }
+    };
+    [f(h + 1.0 / 3.0), f(h), f(h - 1.0 / 3.0)]
+}
+
+// ---------------------------------------------------------------- downloads
+
+pub fn agent() -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(20)))
+        .user_agent(concat!("Acervo/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .into()
+}
+
+fn sgdb_get(key: &str, path: &str) -> Option<serde_json::Value> {
+    let v: serde_json::Value = agent().get(&format!("{SGDB}{path}")).header("Authorization", &format!("Bearer {key}")).call().ok()?.body_mut().read_json().ok()?;
+    v["success"].as_bool().filter(|ok| *ok).map(|_| v)
+}
+
+fn sgdb_game_id(key: &str, g: &Game) -> Option<u64> {
+    if let Some(appid) = g.steam_appid {
+        if let Some(v) = sgdb_get(key, &format!("/games/steam/{appid}")) {
+            if let Some(id) = v["data"]["id"].as_u64() {
+                return Some(id);
+            }
+        }
+    }
+    let q = urlencoding::encode(&g.name).into_owned();
+    sgdb_get(key, &format!("/search/autocomplete/{q}"))?["data"].as_array()?.first()?["id"].as_u64()
+}
+
+fn sgdb_query(kind: &str) -> &'static str {
+    match kind {
+        "cover" => "/grids/game/{id}?dimensions=600x900,342x482,660x930&types=static&nsfw=false&humor=false&epilepsy=false&mimes=image/png,image/jpeg,image/webp",
+        "hero" => "/heroes/game/{id}?types=static&nsfw=false&humor=false&epilepsy=false&mimes=image/png,image/jpeg,image/webp",
+        "logo" => "/logos/game/{id}?types=static&nsfw=false&humor=false&epilepsy=false&mimes=image/png,image/webp",
+        _ => "/icons/game/{id}?types=static&nsfw=false&humor=false&epilepsy=false&mimes=image/png",
+    }
+}
+
+/// Image list of one kind for a SteamGridDB game: (image id, full url, thumb url).
+pub fn sgdb_images(key: &str, sgdb_id: u64, kind: &str) -> Vec<(u64, String, String)> {
+    let path = sgdb_query(kind).replace("{id}", &sgdb_id.to_string());
+    let Some(v) = sgdb_get(key, &path) else { return vec![] };
+    v["data"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|i| {
+            let url = i["url"].as_str()?.to_string();
+            let thumb = i["thumb"].as_str().unwrap_or(&url).to_string();
+            Some((i["id"].as_u64().unwrap_or(0), url, thumb))
+        })
+        .collect()
+}
+
+fn ext_of(url: &str) -> &'static str {
+    let lower = url.to_ascii_lowercase();
+    let path = lower.split(['?', '#']).next().unwrap_or("");
+    if path.ends_with(".png") {
+        "png"
+    } else if path.ends_with(".webp") {
+        "webp"
+    } else {
+        "jpg"
+    }
+}
+
+/// Downloads `url` to `<dir>/<stem>.<ext>` (atomically) and returns the file.
+pub fn download(url: &str, dir: &Path, stem: &str) -> Option<PathBuf> {
+    if !url.starts_with("https://") {
+        return None;
+    }
+    let bytes = agent().get(url).call().ok()?.body_mut().with_config().limit(40 * 1024 * 1024).read_to_vec().ok()?;
+    if bytes.len() < 64 {
+        return None;
+    }
+    std::fs::create_dir_all(dir).ok()?;
+    let p = dir.join(format!("{stem}.{}", ext_of(url)));
+    util::write_atomic(&p, &bytes).ok()?;
+    Some(p)
+}
+
+// ---------------------------------------------------------------- worker
+
+/// Kinds a game still has no picture for (the cover counts as missing when only the cartucho square exists, since
+/// SteamGridDB has proper vertical covers).
+fn missing(g: &Game, m: &Meta) -> Vec<&'static str> {
+    KINDS
+        .into_iter()
+        .filter(|k| match *k {
+            "cover" => resolve(g, m, "cover").is_none() || (g.local_art.cover.is_none() && g.source == Some(Source::Cartucho) && find_file(&game_dir(&g.id), "sgdb-cover").is_none()),
+            "hero" => existing(&g.local_art.hero).is_none() && find_file(&game_dir(&g.id), "sgdb-hero").is_none() && find_file(&game_dir(&g.id), "store-hero").is_none(),
+            k => resolve(g, m, k).is_none(),
+        })
+        .collect()
+}
+
+/// One game: store pictures (no key needed), then SteamGridDB for what is still missing, then the accent colour.
+/// Returns true when something new was saved.
+fn work(st: &AppState, id: &str) -> bool {
+    let Some(g) = st.game(id) else { return false };
+    let m = st.meta(id);
+    let dir = game_dir(id);
+    let now = util::now_secs();
+    let mut changed = false;
+    let tried = st.art.index.lock().unwrap().tried.get(id).cloned().unwrap_or_default();
+
+    let store = [("cover", &g.store_art.cover), ("hero", &g.store_art.hero), ("logo", &g.store_art.logo)];
+    if store.iter().any(|(_, u)| u.is_some()) && now - tried.store_at > RETRY_SECS {
+        for (kind, u) in store {
+            if let Some(u) = u {
+                if find_file(&dir, &format!("store-{kind}")).is_none() && download(u, &dir, &format!("store-{kind}")).is_some() {
+                    changed = true;
+                }
+            }
+        }
+        st.art.index.lock().unwrap().tried.entry(id.to_string()).or_default().store_at = now;
+    }
+
+    let need = missing(&g, &m);
+    if !need.is_empty() && now - tried.sgdb_at > RETRY_SECS {
+        if let Some(key) = settings::sgdb_key() {
+            if let Some(sid) = st.art.sgdb_id(&g, &key) {
+                for kind in need {
+                    if let Some((_, url, _)) = sgdb_images(&key, sid, kind).into_iter().next() {
+                        if download(&url, &dir, &format!("sgdb-{kind}")).is_some() {
+                            changed = true;
+                        }
+                    }
+                }
+            }
+            st.art.index.lock().unwrap().tried.entry(id.to_string()).or_default().sgdb_at = now;
+        }
+    }
+
+    let m = st.meta(id);
+    let pic = resolve(&g, &m, "hero").or_else(|| resolve(&g, &m, "cover"));
+    if let Some(p) = pic {
+        if st.art.ensure_color(&p) {
+            changed = true;
+        }
+    }
+    st.art.save_index();
+    changed
+}
+
+pub fn start_worker(app: AppHandle, st: Arc<AppState>) {
+    let ids: Vec<String> = st.snap.read().unwrap().games.iter().map(|g| g.id.clone()).collect();
+    st.art.enqueue(ids);
+    std::thread::spawn(move || loop {
+        let id = {
+            let mut q = st.art.queue.lock().unwrap();
+            loop {
+                if let Some(id) = q.pop_front() {
+                    break id;
+                }
+                q = st.art.wake.wait(q).unwrap();
+            }
+        };
+        st.art.queued.lock().unwrap().remove(&id);
+        if work(&st, &id) {
+            if let Some(v) = st.view(&id) {
+                let _ = app.emit("game", &v);
+            }
+        }
+    });
+}

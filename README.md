@@ -1,0 +1,76 @@
+# Acervo
+
+Todos os seus jogos de PC numa estante só: Steam, Epic, Xbox (Game Pass incluído) e [Cartucho](#cartucho), com horas jogadas, arte e o botão de jogar. Feito para Windows 11.
+
+*English below.*
+
+## O que ele faz
+
+- **Início**: o jogo em destaque ocupa a janela, com a arte de fundo, o logo, a última vez que você jogou, o tempo total, o tamanho no disco e os botões Jogar, Favoritar e Detalhes. A cor da interface vem da arte do jogo. No topo, os últimos jogos em ícones redondos: clicar troca o destaque.
+- **Biblioteca**: grade de capas com filtros (Todos, Favoritos, Steam, Epic, Xbox, Cartucho, Outros), ordem (Recentes, Mais jogados, A–Z) e busca (tecla `/`).
+- **Página do jogo**: descrição, origem, horas, última vez, tamanho, pasta e "Trocar fundo", que deixa escolher entre as artes disponíveis ou uma imagem sua.
+- **Horas**: um processo pequeno na bandeja anota quanto tempo cada jogo fica aberto. Ele começa com o Windows (dá para desligar nos Ajustes) e não fica varrendo nada: o Windows avisa quando um programa abre. Parado, gasta 0 ms de CPU por minuto e uns 15 MB de memória. A Steam já traz o histórico dela.
+- **Uso de CPU e GPU** num canto da janela (dá para esconder).
+- **Atualização** pelo próprio app, pelas releases deste repositório.
+
+## Como ele acha os jogos
+
+Ele só lê os arquivos que cada loja mantém, **nunca vasculha o disco**:
+
+| Loja | O que é lido | Como abre |
+|---|---|---|
+| Steam | `libraryfolders.vdf`, `appmanifest_*.acf`, `localconfig.vdf`, o cache de arte da própria Steam | `steam://rungameid/<id>` |
+| Epic | os manifestos `.item` do launcher | `com.epicgames.launcher://apps/...?action=launch` |
+| Xbox | a lista de pacotes do Windows e o `MicrosoftGame.config` de cada jogo | `shell:AppsFolder\<app>` |
+| Cartucho | a pasta `%USERPROFILE%\.cartucho`, só lendo | do mesmo jeito que o Cartucho abre |
+| Outros | pastas que você escolher nos Ajustes (desligado por padrão), um nível só | o `.exe` principal, que você pode trocar |
+
+Não usa a Web API da Steam e não pede chave dela. A lista aparece na hora (fica salva) e é conferida em segundo plano relendo só o que mudou; as pastas das lojas são vigiadas por aviso do Windows, sem varredura periódica.
+
+### Cartucho
+
+O Cartucho é um launcher de emuladores. Se ele estiver instalado (pasta `%USERPROFILE%\.cartucho`), os jogos dele aparecem com capa e abrem no emulador certo. Sem ele, o filtro some e nada quebra.
+
+## Arte
+
+Jogos da Steam usam a arte que a própria Steam já baixou. Para os outros (e para ter mais fundos para escolher), dá para colar uma chave grátis do [SteamGridDB](https://www.steamgriddb.com/profile/preferences/api) nos Ajustes. A chave fica só no seu computador. Sem chave, o Acervo usa a arte da loja ou um cartão com o nome do jogo.
+
+## Instalar
+
+1. Baixe o `Acervo-<versão>-win-x64.zip` da [última release](https://github.com/FelipeWASD83/acervo/releases/latest) e descompacte.
+2. Clique com o botão direito em `install.ps1` e escolha **Executar com o PowerShell** (ou rode `powershell -ExecutionPolicy Bypass -File install.ps1`).
+
+Ele instala só para o seu usuário, sem administrador, em `%LOCALAPPDATA%\Programs\Acervo`, cria o atalho no Menu Iniciar e liga o contador de horas. Precisa do WebView2, que já vem no Windows 11.
+
+Para desinstalar: `powershell -ExecutionPolicy Bypass -File install.ps1 -Remove`. Suas horas, favoritos e arte ficam em `%USERPROFILE%\.acervo` e não são apagados.
+
+Os executáveis não têm assinatura digital, então o Windows SmartScreen ou o antivírus podem desconfiar na primeira vez.
+
+## Compilar
+
+Precisa do Rust (stable, `x86_64-pc-windows-msvc`) e das Build Tools do Visual Studio com C++.
+
+```powershell
+cargo build --release -p acervo -p acervo-tray
+powershell -ExecutionPolicy Bypass -File tools\install.ps1
+```
+
+`tools\build.ps1` gera o pacote da release com o SHA-256. `cargo test --workspace` roda os testes (todos com dados inventados).
+
+## Números (medidos num Core Ultra 9 285 com 139 jogos)
+
+- Biblioteca na tela: ~0,8 s depois de abrir, a frio.
+- Conferir se alguma loja mudou: 2 a 5 ms. Leitura completa: 140 a 230 ms.
+- Interface em 3440 × 1440: o destaque do Início fica acima de 1000 fps e a rolagem da biblioteca em ~450 fps de mediana (o mais lento 1% acima de 200).
+
+## Licença
+
+MIT. A fonte Geist vem com a licença OFL dela (`ui/fonts/Geist-LICENSE.txt`).
+
+---
+
+## English
+
+Acervo puts every PC game you have on one shelf: Steam, Epic, Xbox (Game Pass included) and Cartucho (an emulator launcher), with hours played, art and a Play button. It only reads the files each store keeps (it never scans your drives), shows the saved list at once and re-reads only what changed. A tiny tray process counts your hours, starts with Windows (optional) and sits at 0 ms of CPU while idle. Art comes from Steam's own cache; paste a free SteamGridDB key in Settings for the rest. It never uses the Steam Web API.
+
+Install: download `Acervo-<version>-win-x64.zip` from the latest release, unzip, run `install.ps1` with PowerShell. Per-user, no admin. Your data lives in `%USERPROFILE%\.acervo`. The interface is in English and Portuguese (follows Windows, or pick in Settings). MIT license.

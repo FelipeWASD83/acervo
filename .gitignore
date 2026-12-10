@@ -1,0 +1,20 @@
+# build output
+target/
+dist/
+crates/app/gen/
+
+# test photos and anything with game art: never in the repository
+shots/
+*.png
+!icon/icon.png
+
+# runtime data (lives in ~/.acervo, never here)
+*.db
+*.db-wal
+*.db-shm
+steamgriddb-key.txt
+.env
+.env.*
+
+# packages
+*.zip
