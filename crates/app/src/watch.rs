@@ -28,8 +28,13 @@ pub fn refresh_now(app: &AppHandle, st: &AppState, force: bool) {
         let _ = library::save(&snap);
         let new_ids: Vec<String> = snap.games.iter().filter(|g| !prev.games.iter().any(|p| p.id == g.id)).map(|g| g.id.clone()).collect();
         *st.snap.write().unwrap() = snap;
+        let added = !new_ids.is_empty();
         st.art.enqueue(new_ids);
         let _ = app.emit("games", st.views());
+        if added && !st.opts.is_bench() {
+            use tauri::Manager;
+            crate::ratings::start_worker(app.clone(), app.state::<Arc<AppState>>().inner().clone());
+        }
     }
 }
 

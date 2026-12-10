@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.6.0 (10/12/2026)
+
+**Novo**
+- Quanto tempo leva para zerar cada jogo, do HowLongToBeat: na página do jogo aparecem as horas só da história, com extras e de tudo; no Início e na coluna Para zerar da lista, as da história.
+- Nota do Metacritic em verde, amarelo ou vermelho, como no próprio site: na página do jogo, no Início e na coluna Nota da lista.
+- Ordem por Nota na biblioteca (e clicando em Nota na lista): as melhores primeiro, os jogos sem nota no fim. Nessa ordem a nota aparece também em cima de cada capa.
+- Os dados chegam sozinhos, devagar, um jogo por vez em segundo plano, e ficam guardados: só são buscados de novo depois de semanas. A nota vem primeiro da página pública da Steam e, para o resto, do Metacritic; o Acervo só mostra quando o nome bate certinho, porque nota de outro jogo é pior que nota nenhuma.
+
 ## 1.5.0 (10/12/2026)
 
 **Novo**

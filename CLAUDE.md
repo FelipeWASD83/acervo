@@ -20,6 +20,13 @@ App em Rust (Tauri 2.13, WebView2) mais um processo de bandeja em Rust puro que 
   prévia sai por `http://art.localhost/_pick/<token>`. Jogo à mão sem ícone próprio: o trabalhador de arte lê o ícone do
   exe (`exe_icon`, `PrivateExtractIconsW` a 256 px, sem abrir o programa) e grava `exe-icon.png`, que vem depois do
   ícone próprio e antes do SteamGridDB; trocar o exe apaga esse arquivo.
+- Tempo para zerar e nota (`ratings.rs`): HowLongToBeat (busca interna do site, `/api/search/site` com o token de
+  `/init` e `Referer`/`Origin` do site; num 404 acha o caminho novo no JavaScript do site e guarda em
+  `hltb-path.txt`) e nota do Metacritic (campo `metacritic` do `appdetails` da Steam, senão a busca do
+  `backend.metacritic.com`). Nenhum dos dois tem API oficial: pesquisa e riscos em `docs/pesquisa-hltb-e-metacritic.md`.
+  Um jogo a cada ~1,5 s em segundo plano, guardado em `art/<jogo>/ratings.json`, de novo só após 60 dias (14 se o
+  site não conhecia); 429 para aquele site até o próximo início. Nome só conta se bater exato (sem símbolos e
+  palavras de edição). Não roda em modo de teste; o teste ao vivo é `cargo test -p acervo -- --ignored live`.
 - `crates/app/src/island.rs`: o canal com a ilha (pipe `\\.\pipe\Acervo.Bar`), que vira a fileira de jogos recentes
   quando a pílula dela está em cima da barra do topo. Contrato em `docs/canal-da-ilha.md`; mudar o formato quebra o
   módulo `acervo` da ilha (`ilha/src/Ilha/Modulos/Acervo/`): mudar os dois juntos.
@@ -87,6 +94,9 @@ Testes nunca abrem jogo de verdade (isso é com o dono). Tudo roda com pasta de 
   filtro, a edição (com argumentos e o ícone vindo do programa) e a remoção, e apaga o jogo no fim. Depois põe capa e
   fundo próprios num jogo da Steam da pasta de teste e tira de novo (`report.json`: `manual`, `manualEdited`,
   `manualLeft`, `storeArt`, `storeArtLeft`, `storeCoverBack`).
+- Nota e tempo para zerar: o trabalhador não roda em teste, então pôr `art/<jogo>/ratings.json` inventados na pasta
+  de teste antes; o `--shots` tira a ordem por nota em grade e lista, `2-game-ratings` e `1-home-ratings`
+  (`report.json`: `scoreOrder`, `listCells`, `gameRatings`, `homeFacts`).
 - `acervo.exe --plan <arquivo>`: escreve o comando do Jogar de cada jogo, sem abrir nada.
 - `acervo.exe --shots <pasta>`: janela fora de todos os monitores, 3440 × 1440 físicos, fotos de Início, página do
   jogo, troca de fundo, biblioteca em cada filtro e Ajustes, na GPU integrada. Relatório em `report.json`.
@@ -106,5 +116,5 @@ Testes nunca abrem jogo de verdade (isso é com o dono). Tudo roda com pasta de 
 
 ## Versão
 
-`1.5.0`. A versão mora no `Cargo.toml` da raiz (`[workspace.package]`) e no `crates/app/tauri.conf.json`; os dois
+`1.6.0`. A versão mora no `Cargo.toml` da raiz (`[workspace.package]`) e no `crates/app/tauri.conf.json`; os dois
 andam juntos com o topo do `CHANGELOG.md`.

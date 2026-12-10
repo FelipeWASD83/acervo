@@ -624,6 +624,10 @@ pub fn save_manual(app: AppHandle, st: St<'_>, id: Option<String>, form: ManualF
     let id = match id {
         Some(id) => {
             let g = list.iter_mut().find(|g| g.id == id).ok_or("game not found")?;
+            if g.name != name {
+                // the hours and the score belong to the old name
+                crate::ratings::forget(&id, &st);
+            }
             g.name = name;
             g.args = args;
             if let Some(e) = exe_s {
@@ -649,6 +653,7 @@ pub fn save_manual(app: AppHandle, st: St<'_>, id: Option<String>, form: ManualF
     paths::log_line("app", &format!("game added by hand saved: {id}"));
     watch::refresh_now(&app, &st, false);
     st.art.enqueue([id.clone()]);
+    crate::ratings::start_worker(app.clone(), st.inner().clone());
     let v = view_or_err(&st, &id)?;
     let _ = app.emit("game", &v);
     Ok(v)

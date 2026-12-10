@@ -68,6 +68,28 @@ window.runTest = async function (mode) {
       await libShot("narrow", {});
       document.documentElement.style.zoom = "";
       await libShot("list", { libView: "list" });
+      // hours to beat and critics' score (invented in the test data folder; the worker never runs in tests)
+      {
+        const prevSort = state.sort;
+        await libShot("score", { sort: "score" });
+        report.scoreBadges = document.querySelectorAll(".cover .cover-score").length;
+        await libShot("score-list", { sort: "score", libView: "list" });
+        const order = sorted(passing()).map((g) => g.score || 0);
+        report.scoreOrder = { scored: order.filter(Boolean).length, descending: order.every((v, i) => !i || v <= order[i - 1]), first: order.slice(0, 5) };
+        report.listCells = document.querySelectorAll("#list .lrow:not(.head) .score").length;
+        state.sort = prevSort;
+        const rated = state.games.find((x) => x.beat && x.beat.main && x.score && x.art.hero) || withArt;
+        if (rated) {
+          const g = state.byId.get(rated.id);
+          report.gameRatings = { score: g.score || null, beat: g.beat || null };
+          state.gameId = rated.id; show("game"); await sleep(1200); await shot("2-game-ratings");
+          report.gameRatingRows = document.querySelectorAll(".stats .score, .stats .beat").length;
+          feature(rated.id); show("home"); await sleep(800); await shot("1-home-ratings");
+          report.homeFacts = [...document.querySelectorAll(".feature .fact span:last-child")].map((x) => x.textContent);
+          report.homeScoreColor = getComputedStyle(document.querySelector(".feature .fact .score") || document.body).color;
+          show("library");
+        }
+      }
       state.settings.coverSize = 264;
       await libShot("big-covers", {});
       state.settings.coverSize = 176;

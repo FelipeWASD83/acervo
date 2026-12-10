@@ -32,6 +32,8 @@ pub struct AppState {
     pub genre_round: AtomicU64,
     /// Files picked in the add/edit sheet, by token: the page only ever sends the token back, never a path.
     pub picked: Mutex<HashMap<String, std::path::PathBuf>>,
+    /// Hours to beat and critics' score by game id (see ratings.rs).
+    pub ratings: RwLock<HashMap<String, crate::ratings::Ratings>>,
 }
 
 #[derive(Serialize, Clone, Default, Debug)]
@@ -58,6 +60,10 @@ pub struct GameView {
     pub hidden: bool,
     pub collections: Vec<i64>,
     pub genres: Vec<String>,
+    /// Metacritic score, 1 to 100
+    pub score: Option<u8>,
+    /// hours to beat, in minutes
+    pub beat: Option<crate::ratings::Beat>,
     pub running: bool,
     pub exe_guessed: bool,
     pub exe: Option<String>,
@@ -71,6 +77,7 @@ impl AppState {
         let snap = library::load().unwrap_or_default();
         let settings = Settings::load();
         let genres = crate::details::load_genres(&snap.games, crate::details::is_pt(&settings.language));
+        let ratings = crate::ratings::load_all(&snap.games);
         let db = Db::open().map_err(|e| paths::log_line("app", &format!("hours database did not open: {e}"))).ok();
         let st = AppState {
             snap: RwLock::new(snap),
@@ -84,6 +91,7 @@ impl AppState {
             genres: RwLock::new(genres),
             genre_round: AtomicU64::new(0),
             picked: Mutex::new(HashMap::new()),
+            ratings: RwLock::new(ratings),
         };
         st.reload_live();
         st
@@ -188,6 +196,8 @@ impl AppState {
             hidden: m.hidden,
             collections,
             genres: self.genres.read().unwrap().get(&g.id).cloned().unwrap_or_default(),
+            score: self.ratings.read().unwrap().get(&g.id).and_then(|r| r.score),
+            beat: self.ratings.read().unwrap().get(&g.id).and_then(|r| r.beat),
             running,
             exe_guessed: g.exe_guessed,
             exe: m.exe.clone(),

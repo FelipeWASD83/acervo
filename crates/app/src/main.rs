@@ -6,6 +6,7 @@ mod art;
 mod cli;
 mod commands;
 mod details;
+mod ratings;
 mod island;
 mod state;
 mod system;
@@ -104,6 +105,7 @@ fn main() {
             art::start_worker(handle.clone(), st.clone());
             if !st.opts.is_bench() {
                 details::start_genre_worker(handle.clone(), st.clone());
+                ratings::start_worker(handle.clone(), st.clone());
             }
             // the saved list is already on screen; now the real reread, only of the store files that changed
             let h = handle.clone();

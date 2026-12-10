@@ -230,11 +230,24 @@ function setStage(url) {
   next.src = url;
 }
 
+// Metacritic's own bands: 75 and up green, 50 to 74 yellow, under 50 red
+function scoreHtml(score) {
+  if (!score) return "";
+  const band = score >= 75 ? "hi" : score >= 50 ? "mid" : "lo";
+  return `<span class="score ${band}">${score}</span>`;
+}
+
+function beatText(g) {
+  return g.beat && g.beat.main ? fmtPlayed(g.beat.main) : "";
+}
+
 function factsHtml(g) {
   const parts = [];
   parts.push(`<div class="fact"><b>${esc(fmtWhen(g.lastPlayed))}</b><span>${t("last.played")}</span></div>`);
   if (g.minutes) parts.push(`<div class="fact"><b>${esc(fmtPlayed(g.minutes))}</b><span>${t("time.played")}</span></div>`);
   if (g.sizeBytes) parts.push(`<div class="fact"><b>${esc(fmtSize(g.sizeBytes))}</b><span>${t("size")}</span></div>`);
+  if (beatText(g)) parts.push(`<div class="fact"><b>${esc(beatText(g))}</b><span>${t("beat")}</span></div>`);
+  if (g.score) parts.push(`<div class="fact"><b>${scoreHtml(g.score)}</b><span>Metacritic</span></div>`);
   parts.push(`<div class="fact"><b>${esc(t("src." + g.source))}</b><span>${g.platform ? esc(g.platform) : t("source")}</span></div>`);
   return `<div class="facts">${parts.join("")}</div>`;
 }
@@ -330,6 +343,8 @@ function renderGame() {
     [t("time.played"), esc(fmtPlayed(g.minutes))],
     [t("last.played"), esc(fmtWhen(g.lastPlayed))],
     g.sizeBytes ? [t("size"), esc(fmtSize(g.sizeBytes))] : null,
+    g.beat ? [t("beat"), `<span class="beat">${["main", "plus", "all"].filter((k) => g.beat[k]).map((k) => `<span><b>${esc(fmtPlayed(g.beat[k]))}</b> ${t("beat." + k)}</span>`).join("")}</span>`] : null,
+    g.score ? ["Metacritic", scoreHtml(g.score)] : null,
     [t("source"), esc(sourceLabel(g))],
     g.installDir ? [t("folder"), `<button class="path" data-act="folder">${esc(g.installDir)}</button>`] : null,
   ].filter(Boolean);
@@ -347,6 +362,7 @@ function renderGame() {
       </div>
       <div>
         <dl class="stats">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>
+        ${g.beat || g.score ? `<p class="note">${t(g.beat && g.score ? "ratings.from" : g.beat ? "ratings.from.hltb" : "ratings.from.mc")}</p>` : ""}
         <div id="exe-box"></div>
       </div>
     </div>`;
@@ -629,7 +645,7 @@ $("#sheet").addEventListener("click", (e) => { if (e.target.id === "sheet") clos
 // Four rows of filters that add up: what to show, which store, which genre, which collection.
 const SHOWS = ["all", "favorites", "playing", "recent30", "never", "over10", "hidden"];
 const STORES = ["steam", "epic", "xbox", "cartucho", "other", "manual"];
-const SORTS = ["recent", "played", "az", "size"];
+const SORTS = ["recent", "played", "az", "size", "score"];
 const DAY = 86400;
 
 function passShow(g, show) {
@@ -661,6 +677,8 @@ function sorted(list) {
     az: byName,
     played: (a, b) => b.minutes - a.minutes || byName(a, b),
     size: (a, b) => (b.sizeBytes || 0) - (a.sizeBytes || 0) || byName(a, b),
+    // games without a score go last
+    score: (a, b) => (b.score || 0) - (a.score || 0) || byName(a, b),
     source: (a, b) => STORES.indexOf(a.source) - STORES.indexOf(b.source) || byName(a, b),
     recent: (a, b) => (b.lastPlayed || 0) - (a.lastPlayed || 0) || byName(a, b),
   }[state.sort] || byName;
@@ -739,10 +757,11 @@ function coverHtml(g) {
   const card = `<div class="namecard" style="--cor:${g.color || "#5b6270"}"><small>${esc(t("src." + g.source))}</small>${icon}${esc(g.name)}</div>`;
   const fav = g.favorite ? `<span class="fav">${ICONS.heartSolid}</span>` : "";
   const live = g.running ? `<span class="badge live" style="background:rgba(74,222,128,.18);color:var(--sucesso)">${t("playing")}</span>` : "";
-  return `<div class="cover">${card}${img}${fav}${live}</div>`;
+  const score = state.sort === "score" && g.score ? `<span class="cover-score">${scoreHtml(g.score)}</span>` : "";
+  return `<div class="cover">${card}${img}${fav}${live}${score}</div>`;
 }
 
-const LIST_COLS = [["az", "col.name"], ["source", "col.source"], ["played", "col.played"], ["recent", "col.last"], ["size", "col.size"]];
+const LIST_COLS = [["az", "col.name"], ["source", "col.source"], ["played", "col.played"], ["recent", "col.last"], ["size", "col.size"], ["beat", "col.beat"], ["score", "col.score"]];
 
 function renderLibrary() {
   renderFilters();
@@ -764,13 +783,13 @@ function renderLibrary() {
     </button>`).join("");
   } else {
     grid.innerHTML = "";
-    const head = `<div class="lrow head">${["", ...LIST_COLS].map((c) => c ? `<button data-sortcol="${c[0]}" aria-pressed="${state.sort === c[0]}">${t(c[1])}</button>` : "<span></span>").join("")}</div>`;
+    const head = `<div class="lrow head">${["", ...LIST_COLS].map((c) => !c ? "<span></span>" : SORTS.includes(c[0]) || c[0] === "source" ? `<button data-sortcol="${c[0]}" aria-pressed="${state.sort === c[0]}">${t(c[1])}</button>` : `<span class="col">${t(c[1])}</span>`).join("")}</div>`;
     rows.innerHTML = n ? head + list.map((g) => {
       const thumb = g.art.cover
         ? `<span class="thumb"><img src="${g.art.cover}" alt="" loading="lazy" decoding="async"></span>`
         : `<span class="thumb" style="--cor:${g.color || "#5b6270"}">${esc(initials(g.name))}</span>`;
       const marks = (g.favorite ? `<span class="mark fav">${ICONS.heartSolid}</span>` : "") + (g.running ? `<span class="badge" style="background:rgba(74,222,128,.18);color:var(--sucesso)">${t("playing")}</span>` : "");
-      return `<button class="lrow" data-open="${esc(g.id)}">${thumb}<span class="lname"><span>${esc(g.name)}</span>${marks}</span><span>${esc(sourceLabel(g))}</span><span class="num">${esc(g.minutes ? fmtPlayed(g.minutes) : "")}</span><span>${esc(g.lastPlayed ? fmtWhen(g.lastPlayed) : "")}</span><span class="num">${esc(fmtSize(g.sizeBytes))}</span></button>`;
+      return `<button class="lrow" data-open="${esc(g.id)}">${thumb}<span class="lname"><span>${esc(g.name)}</span>${marks}</span><span>${esc(sourceLabel(g))}</span><span class="num">${esc(g.minutes ? fmtPlayed(g.minutes) : "")}</span><span>${esc(g.lastPlayed ? fmtWhen(g.lastPlayed) : "")}</span><span class="num">${esc(fmtSize(g.sizeBytes))}</span><span class="num">${esc(beatText(g))}</span><span>${scoreHtml(g.score)}</span></button>`;
     }).join("") : "";
   }
   const empty = $("#lib-empty");
