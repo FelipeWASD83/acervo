@@ -2,7 +2,7 @@
 
 Biblioteca de jogos para Windows: Steam, Epic, Xbox e cartucho numa estante só, com horas, arte e o botão de jogar.
 App em Rust (Tauri 2.13, WebView2) mais um processo de bandeja em Rust puro que conta as horas. Repositório
-**público** (MIT), sem cópia de backup em outra conta (decisão dele no pedido, 09/12/2026).
+**público** (MIT), sem cópia de backup em outra conta (decidido ao criar, 09/12/2026).
 
 ## Estrutura
 
@@ -15,7 +15,7 @@ App em Rust (Tauri 2.13, WebView2) mais um processo de bandeja em Rust puro que 
   processo; sem varredura periódica.
 - `ui/`: HTML/CSS/JS da janela, sem framework (`i18n.js` pt e en). Direção visual em `docs/direcao-visual.md`.
 - `tools/`: `build.ps1` (pacote da release + SHA-256), `install.ps1` (instala, atalho, início com o Windows),
-  `publicar-versao.ps1` (release no GitHub: **decisão dele**, agente não roda).
+  `publicar-versao.ps1` (release no GitHub: **decisão do dono**, agente não roda).
 
 ## Regras deste projeto
 
@@ -24,13 +24,13 @@ App em Rust (Tauri 2.13, WebView2) mais um processo de bandeja em Rust puro que 
 - **Nunca vasculhar disco.** Só os arquivos que cada loja mantém; "Outros" só nas pastas que a pessoa escolheu, um
   nível.
 - **Cartucho: só leitura.** O Acervo lê `%USERPROFILE%\.cartucho` e nunca escreve lá. Se precisar mudar algo no
-  cartucho, dizer a ele o quê em vez de mexer. Sem cartucho, o filtro some sem erro.
-- **Chave do SteamGridDB é dele e fica só em `~/.acervo`**, colada nos Ajustes. Nunca no código, no git ou em teste.
-- **Nada pessoal no repositório** (é público): ID e nome da Steam, lista de jogos, caminhos dele, monitores, dados do
+  cartucho, dizer ao dono o quê em vez de mexer. Sem cartucho, o filtro some sem erro.
+- **Chave do SteamGridDB é de quem usa e fica só em `~/.acervo`**, colada nos Ajustes. Nunca no código, no git ou em teste.
+- **Nada pessoal no repositório** (é público): ID e nome da Steam, lista de jogos, caminhos pessoais, monitores, dados do
   cartucho, a chave. Testes com dados inventados. Fotos e prints com arte de jogo ficam fora do git (`.gitignore`
-  ignora `*.png`, exceto o ícone). Antes de cada push, passar `clave/testes/privacidade-local.txt` nos arquivos e no
-  histórico.
-- **Nada fixo com o usuário dele**: todo caminho é achado sozinho (registro, pastas conhecidas, `USERPROFILE`).
+  ignora `*.png`, exceto o ícone). Antes de cada push, passar a lista local de termos privados (fora do git) nos arquivos
+  e no histórico.
+- **Nada fixo com um usuário**: todo caminho é achado sozinho (registro, pastas conhecidas, `USERPROFILE`).
 
 ## Atualizador: uma pasta por versão (não mudar sem ler isto)
 
@@ -40,16 +40,16 @@ abriu; se não abrir, apaga a pasta nova e a velha continua. A nova aponta o ata
 Windows para ela; as pastas velhas só são apagadas numa abertura **seguinte**.
 
 Por quê: a primeira versão renomeava o próprio `.exe` para `.old`, punha o novo no lugar e o novo apagava o velho logo
-em seguida. O **antivírus dele acusou `PDM:Trojan.Win32.Generic`** (09/12/2026): é o padrão de vírus que se substitui
+em seguida. O **detector de comportamento de um antivírus acusou `PDM:Trojan.Win32.Generic`** (09/12/2026): é o padrão de vírus que se substitui
 e se apaga. Não voltar a renomear, sobrescrever ou apagar o executável que está rodando.
 
 Teste do atualizador: o pacote de teste **tem de ser outro executável** (uma build de verdade com outra versão), nunca
 uma cópia byte a byte do que está rodando: programa que grava uma cópia de si mesmo e executa também é padrão de vírus,
-e o antivírus apagou a cópia nas duas vezes. Cada teste desses pode abrir aviso na tela dele: avisar antes.
+e o antivírus apagou a cópia nas duas vezes. Cada teste desses pode abrir aviso do antivírus na tela: avisar antes.
 
 ## Como testar sem abrir jogo nenhum
 
-Abrir jogo de verdade é com ele. Tudo roda com pasta de dados isolada (`ACERVO_HOME`) e `ACERVO_NO_TRAY=1`:
+Testes nunca abrem jogo de verdade (isso é com o dono). Tudo roda com pasta de dados isolada (`ACERVO_HOME`) e `ACERVO_NO_TRAY=1`:
 
 - `acervo.exe --plan <arquivo>`: escreve o comando do Jogar de cada jogo, sem abrir nada.
 - `acervo.exe --shots <pasta>`: janela fora de todos os monitores, 3440 × 1440 físicos, fotos de Início, página do
