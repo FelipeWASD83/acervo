@@ -11,12 +11,14 @@ Write-Host "Acervo $version"
 
 cargo build --release -p acervo -p acervo-tray
 if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
+# CARGO_TARGET_DIR moves the build output (publicar-versao.ps1 -SoGerar keeps it outside the exported source)
+$release = if ($env:CARGO_TARGET_DIR) { Join-Path $env:CARGO_TARGET_DIR "release" } else { "target\release" }
 
 $dist = Join-Path $root "dist"
 $stage = Join-Path $dist "stage"
 Remove-Item -Recurse -Force $stage -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force $stage | Out-Null
-Copy-Item "target\release\acervo.exe", "target\release\acervo-tray.exe", "LICENSE", "tools\install.ps1" $stage
+Copy-Item (Join-Path $release "acervo.exe"), (Join-Path $release "acervo-tray.exe"), "LICENSE", "tools\install.ps1" $stage
 
 $zip = Join-Path $dist "Acervo-$version-win-x64.zip"
 Remove-Item -Force $zip -ErrorAction SilentlyContinue

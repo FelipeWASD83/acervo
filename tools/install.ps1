@@ -9,15 +9,25 @@
 # From the source folder:      powershell -ExecutionPolicy Bypass -File tools\install.ps1
 # From an unpacked release zip: powershell -ExecutionPolicy Bypass -File install.ps1 -From .
 # Uninstall:                    powershell -ExecutionPolicy Bypass -File tools\install.ps1 -Remove
+#
+# For installers that test in a throwaway folder (the Desktop Glow setup): -Root, -ShortcutDir, -RunKey and -Settings
+# move the install folder, the shortcut folder, the Run key and the settings file read for "start with Windows";
+# -NoTray does not start the tray watcher at the end. Without them everything goes where it always went.
 param(
     [string]$From = "",
     [switch]$Remove,
-    [switch]$NoStart
+    [switch]$NoStart,
+    [switch]$NoTray,
+    [string]$Root = "",
+    [string]$ShortcutDir = "",
+    [string]$RunKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run",
+    [string]$Settings = ""
 )
 $ErrorActionPreference = "Stop"
 
-$root = Join-Path $env:LOCALAPPDATA "Programs\Acervo"
-$menu = Join-Path ([Environment]::GetFolderPath("Programs")) "Acervo.lnk"
+$root = if ($Root) { $Root } else { Join-Path $env:LOCALAPPDATA "Programs\Acervo" }
+$menuDir = if ($ShortcutDir) { $ShortcutDir } else { [Environment]::GetFolderPath("Programs") }
+$menu = Join-Path $menuDir "Acervo.lnk"
 
 function Stop-Acervo {
     Get-ChildItem -Path $root -Filter "acervo-tray.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1 | ForEach-Object {
@@ -29,7 +39,7 @@ function Stop-Acervo {
 
 if ($Remove) {
     Stop-Acervo
-    Remove-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -Name "Acervo" -ErrorAction SilentlyContinue
+    Remove-ItemProperty -Path $RunKey -Name "Acervo" -ErrorAction SilentlyContinue
     Remove-Item -Force $menu -ErrorAction SilentlyContinue
     Remove-Item -Recurse -Force $root -ErrorAction SilentlyContinue
     Write-Host "Acervo removido. Suas horas continuam em $env:USERPROFILE\.acervo"
@@ -60,6 +70,7 @@ New-Item -ItemType Directory -Force $dest | Out-Null
 Copy-Item (Join-Path $From "acervo.exe"), (Join-Path $From "acervo-tray.exe") $dest -Force
 
 $shell = New-Object -ComObject WScript.Shell
+New-Item -ItemType Directory -Force $menuDir | Out-Null
 $lnk = $shell.CreateShortcut($menu)
 $lnk.TargetPath = Join-Path $dest "acervo.exe"
 $lnk.WorkingDirectory = $dest
@@ -68,13 +79,14 @@ $lnk.Description = "Acervo: todos os seus jogos numa estante"
 $lnk.Save()
 
 # count hours from sign-in (the app's setting turns this off again when you switch it off)
-$settings = Join-Path $env:USERPROFILE ".acervo\settings.json"
+$settingsFile = if ($Settings) { $Settings } else { Join-Path $env:USERPROFILE ".acervo\settings.json" }
 $startup = $true
-if (Test-Path $settings) {
-    try { $s = Get-Content -Raw $settings | ConvertFrom-Json; if ($s.startWithWindows -eq $false) { $startup = $false } } catch {}
+if (Test-Path $settingsFile) {
+    try { $s = Get-Content -Raw $settingsFile | ConvertFrom-Json; if ($s.startWithWindows -eq $false) { $startup = $false } } catch {}
 }
 if ($startup) {
-    Set-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -Name "Acervo" -Value ('"' + (Join-Path $dest "acervo-tray.exe") + '"')
+    if (-not (Test-Path $RunKey)) { New-Item -Path $RunKey -Force | Out-Null }
+    Set-ItemProperty -Path $RunKey -Name "Acervo" -Value ('"' + (Join-Path $dest "acervo-tray.exe") + '"')
 }
 
 # other version folders (older installs) go
@@ -84,7 +96,9 @@ Get-ChildItem -Path $root -Directory -ErrorAction SilentlyContinue | Where-Objec
 
 Write-Host "Instalado em $dest"
 Write-Host "Atalho: $menu"
-Start-Process (Join-Path $dest "acervo-tray.exe")
+if (-not $NoTray) {
+    Start-Process (Join-Path $dest "acervo-tray.exe")
+}
 if (-not $NoStart) {
     Start-Process (Join-Path $dest "acervo.exe")
 }

@@ -17,6 +17,12 @@ App em Rust (Tauri 2.13, WebView2) mais um processo de bandeja em Rust puro que 
 - `ui/`: HTML/CSS/JS da janela, sem framework (`i18n.js` pt e en). Direção visual em `docs/direcao-visual.md`.
 - `tools/`: `build.ps1` (pacote da release + SHA-256), `install.ps1` (instala, atalho, início com o Windows),
   `publicar-versao.ps1` (release no GitHub: **decisão do dono**, agente não roda).
+- **Desktop Glow** (setup 1.6.0 em diante): o `desktop-glow` pega o Acervo pelo `publicar-versao.ps1 -SoGerar <pasta>`,
+  que só gera o zip da release, compilado do último commit (`git archive HEAD`, cargo com metade dos núcleos e o
+  `target` guardado na pasta), sem falar com o GitHub. O setup instala rodando o `install.ps1` de dentro do zip; os
+  parâmetros `-Root`, `-ShortcutDir`, `-RunKey`, `-Settings` e `-NoTray` existem para o teste dele numa pasta
+  isolada. Mudar o nome do atalho, do Run (`Acervo`), a pasta `Programs\Acervo\<versão>` ou esses parâmetros quebra o
+  setup calado: mudar lá junto.
 
 ## Regras deste projeto
 
