@@ -8,6 +8,7 @@ pub mod epic;
 pub mod hours;
 pub mod launch;
 pub mod library;
+pub mod manual;
 pub mod matcher;
 pub mod model;
 pub mod others;

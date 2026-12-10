@@ -22,6 +22,7 @@ const ICONS = {
   check: '<svg viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>',
   caret: '<svg viewBox="0 0 24 24"><path d="m7 10 5 5 5-5"/></svg>',
   x: '<svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7 7 17"/></svg>',
+  pencil: '<svg viewBox="0 0 24 24"><path d="M4.5 19.5h4l10-10a2.8 2.8 0 0 0-4-4l-10 10Z"/><path d="m13.5 6.5 4 4"/></svg>',
 };
 
 const state = {
@@ -245,7 +246,8 @@ function actionsHtml(g, withDetails) {
   const fav = `<button class="pill ghost ${g.favorite ? "on" : ""}" data-act="fav" aria-pressed="${g.favorite}">${ICONS.heart}${g.favorite ? t("favorited") : t("favorite")}</button>`;
   const more = withDetails
     ? `<button class="pill ghost" data-act="details">${ICONS.info}${t("details")}</button>`
-    : `<button class="pill ghost" data-act="folder" ${g.installDir ? "" : "disabled"}>${ICONS.folder}${t("open.folder")}</button><button class="pill ghost" data-act="bg">${ICONS.image}${t("change.bg")}</button><button class="pill ghost" data-act="organize">${ICONS.stack}${t("organize")}${g.collections.length ? `<span class="pill-n">${g.collections.length}</span>` : ""}</button>`;
+    : (g.source === "manual" ? `<button class="pill ghost" data-act="edit">${ICONS.pencil}${t("edit")}</button>` : "") +
+      `<button class="pill ghost" data-act="folder" ${g.installDir ? "" : "disabled"}>${ICONS.folder}${t("open.folder")}</button><button class="pill ghost" data-act="bg">${ICONS.image}${t("change.bg")}</button><button class="pill ghost" data-act="organize">${ICONS.stack}${t("organize")}${g.collections.length ? `<span class="pill-n">${g.collections.length}</span>` : ""}</button>`;
   return `<div class="actions">${play}${fav}${more}</div>`;
 }
 
@@ -298,6 +300,8 @@ async function act(action, id, btn) {
     try { await invoke("open_folder", { id }); } catch (e) { toast(t("error", { e }), true); }
   } else if (action === "bg") {
     openBackgrounds(id);
+  } else if (action === "edit") {
+    openManual(id);
   } else if (action === "organize") {
     const r = btn.getBoundingClientRect();
     openGameMenu(id, r.left, r.bottom + 8, false);
@@ -414,15 +418,160 @@ async function openBackgrounds(id) {
 
 function closeSheet() {
   $("#sheet").hidden = true;
-  $("#sheet .sheet").classList.remove("small");
+  $("#sheet .sheet").classList.remove("small", "medium");
+  manualForm = null;
 }
+
+// ---------------------------------------------------------------- game added by hand: program, name and own art
+
+const ART_KINDS = ["cover", "hero", "logo", "icon"];
+// the open add/edit sheet: art[kind] is a picked file's token, or "" to drop the picture there
+let manualForm = null;
+
+async function openManual(id = null) {
+  const f = { id, exe: null, exePath: "", exeMissing: false, name: "", suggested: "", art: {}, preview: {} };
+  if (id) {
+    try {
+      const m = await invoke("manual_game", { id });
+      Object.assign(f, { exePath: m.exe, exeMissing: !m.exeFound, name: m.name });
+      for (const k of ART_KINDS) f.preview[k] = m.art[k] || null;
+    } catch (e) { toast(t("error", { e }), true); return; }
+  }
+  manualForm = f;
+  $("#sheet").hidden = false;
+  $("#sheet .sheet").classList.add("medium");
+  drawManual();
+  if (!id) $("#manual-name").focus();
+}
+
+function drawManual() {
+  const f = manualForm;
+  if (!f) return;
+  const g = f.id && state.byId.get(f.id);
+  const slot = (k) => {
+    const src = f.preview[k];
+    return `<div class="art-slot ${k}">
+      <button type="button" class="art-tile ${src ? "has" : ""}" data-pickart="${k}" title="${t("art.pick")}">${src ? `<img src="${esc(src)}" alt="">` : `${ICONS.plus}<span>${t("art.pick")}</span>`}</button>
+      <div class="art-cap"><b>${t("art." + k)}</b><span>${t("art.hint." + k)}</span>${src ? `<button type="button" class="link" data-dropart="${k}">${t("art.remove")}</button>` : ""}</div>
+    </div>`;
+  };
+  $("#sheet .sheet").innerHTML = `
+    <div class="sheet-head"><h2>${f.id ? esc(t("manual.title.edit", { name: g ? g.name : f.name })) : t("manual.title.add")}</h2></div>
+    <form class="manual" id="manual-form" autocomplete="off">
+      <div class="mfield">
+        <span class="mlabel-row">${t("manual.exe")}</span>
+        <div class="exe-pick">
+          <span class="exe-path ${f.exePath ? "" : "empty"}" title="${esc(f.exePath)}"><bdi>${esc(f.exePath || t("manual.exe.none"))}</bdi></span>
+          <button type="button" class="pill ghost small" data-pickexe>${f.exePath ? t("manual.exe.change") : t("manual.exe.pick")}</button>
+        </div>
+        ${f.exeMissing && !f.exe ? `<p class="note bad">${t("manual.exe.missing")}</p>` : ""}
+      </div>
+      <div class="mfield">
+        <label for="manual-name">${t("manual.name")}</label>
+        <div class="field"><input id="manual-name" maxlength="120" spellcheck="false" placeholder="${t("manual.name.placeholder")}" value="${esc(f.name)}"></div>
+      </div>
+      <div class="mfield">
+        <span class="mlabel-row">${t("manual.art")}</span>
+        <div class="art-slots">${ART_KINDS.map(slot).join("")}</div>
+        <p class="note">${t("manual.art.sub")}</p>
+      </div>
+      <div class="sheet-foot">
+        ${f.id ? `<button type="button" class="pill ghost small warn" data-removegame>${t("manual.remove")}</button>` : "<span></span>"}
+        <div class="actions">
+          <button class="pill primary small" type="submit">${f.id ? t("save") : t("manual.add")}</button>
+          <button class="pill ghost small" type="button" id="sheet-close">${t("cancel")}</button>
+        </div>
+      </div>
+    </form>`;
+  $("#sheet-close").onclick = closeSheet;
+  $("#manual-name").oninput = (e) => { f.name = e.target.value; };
+  $("#manual-form").onsubmit = (e) => { e.preventDefault(); saveManual(); };
+  $("#manual-form").onclick = async (e) => {
+    if (e.target.closest("[data-pickexe]")) return pickManual("exe");
+    const a = e.target.closest("[data-pickart]");
+    if (a) return pickManual(a.dataset.pickart);
+    const d = e.target.closest("[data-dropart]");
+    if (d) { f.art[d.dataset.dropart] = ""; f.preview[d.dataset.dropart] = null; drawManual(); return; }
+    if (e.target.closest("[data-removegame]")) confirmRemoveManual(f.id);
+  };
+}
+
+const MANUAL_ERRORS = { "exists": "manual.exists", "no program": "manual.noexe", "empty name": "manual.noname", "not a program": "manual.notexe", "not a picture": "manual.notimg" };
+const manualError = (e) => MANUAL_ERRORS[String(e)] ? t(MANUAL_ERRORS[String(e)]) : t("error", { e });
+
+async function pickManual(kind) {
+  try {
+    const r = await invoke("pick_file", { kind });
+    if (r) manualPicked(kind, r);
+  } catch (e) { toast(manualError(e), true); }
+}
+
+// a file came back from the dialog (or from the test run): the program fills the name while the field still holds
+// the last suggestion
+function manualPicked(kind, r) {
+  const f = manualForm;
+  if (!f) return;
+  if (kind === "exe") {
+    f.exe = r.token;
+    f.exePath = r.path;
+    if (!f.name.trim() || f.name === f.suggested) f.name = r.name || "";
+    f.suggested = r.name || "";
+  } else {
+    f.art[kind] = r.token;
+    f.preview[kind] = r.preview;
+  }
+  drawManual();
+}
+
+async function saveManual() {
+  const f = manualForm;
+  if (!f) return;
+  if (!f.id && !f.exe) { toast(t("manual.noexe"), true); return; }
+  if (!f.name.trim()) { toast(t("manual.noname"), true); $("#manual-name").focus(); return; }
+  try {
+    const v = await invoke("save_manual", { id: f.id, form: { name: f.name, exe: f.exe, art: f.art } });
+    updateGame(v);
+    closeSheet();
+    if (!f.id) {
+      toast(t("manual.added", { name: v.name }));
+      state.gameId = v.id;
+      state.featured = v.id;
+      show("game");
+    } else if (state.view === "game") renderGame();
+    else refreshVisible();
+  } catch (e) { toast(manualError(e), true); }
+}
+
+function confirmRemoveManual(id) {
+  const g = state.byId.get(id);
+  if (!g) return;
+  const sheet = $("#sheet .sheet");
+  sheet.classList.remove("medium");
+  sheet.classList.add("small");
+  sheet.innerHTML = `
+    <div class="sheet-head"><h2>${esc(t("manual.remove.title", { name: g.name }))}</h2></div>
+    <p class="status">${t("manual.remove.confirm")}</p>
+    <div class="actions" style="margin-top:var(--e4)"><button class="pill primary small danger" id="manual-del">${t("manual.remove.do")}</button><button class="pill ghost small" id="sheet-close">${t("cancel")}</button></div>`;
+  $("#sheet-close").onclick = closeSheet;
+  $("#manual-del").onclick = async () => {
+    try {
+      setGames(await invoke("remove_manual", { id }));
+      closeSheet();
+      if (state.featured === id) state.featured = null;
+      toast(t("manual.removed", { name: g.name }));
+      if (state.view === "game") show("library"); else refreshVisible();
+    } catch (e) { toast(t("error", { e }), true); }
+  };
+}
+
+$("#add-game").addEventListener("click", () => openManual());
 $("#sheet").addEventListener("click", (e) => { if (e.target.id === "sheet") closeSheet(); });
 
 // ---------------------------------------------------------------- library
 
 // Four rows of filters that add up: what to show, which store, which genre, which collection.
 const SHOWS = ["all", "favorites", "playing", "recent30", "never", "over10", "hidden"];
-const STORES = ["steam", "epic", "xbox", "cartucho", "other"];
+const STORES = ["steam", "epic", "xbox", "cartucho", "other", "manual"];
 const SORTS = ["recent", "played", "az", "size"];
 const DAY = 86400;
 
@@ -700,6 +849,7 @@ function openGameMenu(id, x, y, full) {
   }
   items.push({ label: t("coll.new") + "…", icon: ICONS.plus, run: () => askCollectionName(null, id) });
   items.push({ sep: true });
+  if (g.source === "manual") items.push({ label: t("edit") + "…", icon: ICONS.pencil, run: () => openManual(id) });
   items.push({ label: g.hidden ? t("menu.unhide") : t("menu.hide"), icon: g.hidden ? ICONS.eye : ICONS.eyeOff, run: () => setHidden(id, !g.hidden) });
   openMenu(x, y, items);
 }

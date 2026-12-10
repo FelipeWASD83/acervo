@@ -84,6 +84,11 @@ pub fn refresh(prev: &Snapshot, settings: &Settings, force: bool) -> (Snapshot, 
         sources.push(rep);
     }
 
+    let (sig, manual, rep) = run("manual", Source::Manual, prev, force, crate::manual::signature, crate::manual::read);
+    signatures.insert("manual".into(), sig);
+    games.extend(manual);
+    sources.push(rep);
+
     let folders: Vec<String> = if settings.other_enabled { settings.other_folders.clone() } else { vec![] };
     let known: Vec<String> = games.iter().flat_map(|g| g.match_dirs.iter().map(|d| norm_path(d))).collect();
     let known_sig = crate::util::hash_hex(&known.join("|"));

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.4.0 (10/12/2026)
+
+**Novo**
+- Adicionar jogo à mão: na Biblioteca, o botão Adicionar jogo pede o programa (o `.exe`) e o nome, que já vem sugerido pelo nome do programa ou da pasta. Dá para pôr as suas próprias artes: capa, fundo, logo e ícone, cada uma num espaço do formato em que aparece. As imagens são copiadas para o Acervo, então as originais podem mudar de lugar. O que ficar sem arte vem do SteamGridDB (com a chave) ou vira o cartão com o nome.
+- Esses jogos contam horas como os outros, têm o filtro Adicionados por você na Loja e ganham o botão Editar na página do jogo (e no clique direito): trocar nome, programa e artes, ou remover da biblioteca. Remover não mexe no programa; as horas ficam guardadas e voltam se o mesmo programa for adicionado de novo.
+
 ## 1.3.0 (10/12/2026)
 
 **Novo**

@@ -91,14 +91,16 @@ pub fn resolve(g: &Game, m: &Meta, kind: &str) -> Option<PathBuf> {
         _ => None,
     };
     let chosen_bg = if kind == "hero" { m.background.as_ref().map(PathBuf::from).filter(|p| p.is_file()) } else { None };
+    // the person's own pictures (a game added by hand) win over everything but a background chosen later
     chosen_bg
+        .or_else(|| find_file(&dir, &format!("own-{kind}")))
         .or(local)
         .or_else(|| find_file(&dir, &format!("sgdb-{kind}")))
         .or_else(|| find_file(&dir, &format!("store-{kind}")))
         .or_else(|| match kind {
             // the cartucho keeps one square cover; it stands in for the icon and, without anything else, the cover
             "cover" | "icon" => existing(&g.local_art.square),
-            "hero" => existing(&g.local_art.cover).or_else(|| find_file(&dir, "sgdb-cover")).or_else(|| find_file(&dir, "store-cover")),
+            "hero" => find_file(&dir, "own-cover").or_else(|| existing(&g.local_art.cover)).or_else(|| find_file(&dir, "sgdb-cover")).or_else(|| find_file(&dir, "store-cover")),
             _ => None,
         })
 }
@@ -212,7 +214,10 @@ pub fn serve(st: &AppState, path: &str) -> tauri::http::Response<Vec<u8>> {
     let mut parts = path.trim_start_matches('/').splitn(3, '/');
     let (Some(id), Some(kind)) = (parts.next(), parts.next()) else { return not_found() };
     let id = urlencoding::decode(id).map(|s| s.into_owned()).unwrap_or_default();
-    let file = if kind == "opt" {
+    let file = if id == PICK {
+        // a picture just picked in the add/edit sheet, by its token (never a path from the page)
+        st.picked.lock().unwrap().get(kind).filter(|p| is_image(p)).cloned()
+    } else if kind == "opt" {
         let n: usize = parts.next().and_then(|n| n.parse().ok()).unwrap_or(usize::MAX);
         st.art.options(&id).get(n).map(|o| o.thumb.clone())
     } else if KINDS.contains(&kind) {
@@ -227,6 +232,44 @@ pub fn serve(st: &AppState, path: &str) -> tauri::http::Response<Vec<u8>> {
         .header("Cache-Control", "max-age=31536000, immutable")
         .body(bytes)
         .unwrap()
+}
+
+/// Id used in art://_pick/<token> for pictures picked but not saved yet.
+pub const PICK: &str = "_pick";
+pub const IMAGE_EXTS: [&str; 4] = ["png", "jpg", "jpeg", "webp"];
+
+pub fn is_image(p: &Path) -> bool {
+    p.extension().and_then(|e| e.to_str()).is_some_and(|e| IMAGE_EXTS.contains(&e.to_ascii_lowercase().as_str()))
+}
+
+/// Copies the person's picture into the game's art folder as `own-<kind>.<ext>` (so it survives the original moving),
+/// replacing the one there. The picture must open as an image.
+pub fn save_own(id: &str, kind: &str, src: &Path) -> Result<PathBuf, String> {
+    if !KINDS.contains(&kind) || !is_image(src) {
+        return Err("not a picture".into());
+    }
+    let bytes = std::fs::read(src).map_err(|e| e.to_string())?;
+    image::load_from_memory(&bytes).map_err(|_| "not a picture".to_string())?;
+    let ext = src.extension().and_then(|e| e.to_str()).unwrap_or("png").to_ascii_lowercase();
+    let dir = game_dir(id);
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    remove_own(id, kind);
+    let dest = dir.join(format!("own-{kind}.{ext}"));
+    util::write_atomic(&dest, &bytes).map_err(|e| e.to_string())?;
+    Ok(dest)
+}
+
+pub fn remove_own(id: &str, kind: &str) {
+    while let Some(p) = find_file(&game_dir(id), &format!("own-{kind}")) {
+        if std::fs::remove_file(&p).is_err() {
+            break;
+        }
+    }
+}
+
+/// The game's own picture of one kind, as an address for the page (None when it has none).
+pub fn own_url(id: &str, kind: &str) -> Option<String> {
+    find_file(&game_dir(id), &format!("own-{kind}")).map(|p| url(id, kind, &p))
 }
 
 fn mime_of(p: &Path) -> &'static str {
@@ -429,7 +472,7 @@ fn missing(g: &Game, m: &Meta) -> Vec<&'static str> {
         .into_iter()
         .filter(|k| match *k {
             "cover" => resolve(g, m, "cover").is_none() || (g.local_art.cover.is_none() && g.source == Some(Source::Cartucho) && find_file(&game_dir(&g.id), "sgdb-cover").is_none()),
-            "hero" => existing(&g.local_art.hero).is_none() && find_file(&game_dir(&g.id), "sgdb-hero").is_none() && find_file(&game_dir(&g.id), "store-hero").is_none(),
+            "hero" => existing(&g.local_art.hero).is_none() && find_file(&game_dir(&g.id), "own-hero").is_none() && find_file(&game_dir(&g.id), "sgdb-hero").is_none() && find_file(&game_dir(&g.id), "store-hero").is_none(),
             k => resolve(g, m, k).is_none(),
         })
         .collect()

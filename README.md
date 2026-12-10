@@ -25,6 +25,7 @@ Ele só lê os arquivos que cada loja mantém, **nunca vasculha o disco**:
 | Xbox | a lista de pacotes do Windows e o `MicrosoftGame.config` de cada jogo | `shell:AppsFolder\<app>` |
 | Cartucho | a pasta `%USERPROFILE%\.cartucho`, só lendo | do mesmo jeito que o Cartucho abre |
 | Outros | pastas que você escolher nos Ajustes (desligado por padrão), um nível só | o `.exe` principal, que você pode trocar |
+| Adicionados por você | o `.exe` que você escolher em Biblioteca > Adicionar jogo, com nome e artes suas | o próprio `.exe`, aberto da pasta dele |
 
 Não usa a Web API da Steam e não pede chave dela. A lista aparece na hora (fica salva) e é conferida em segundo plano relendo só o que mudou; as pastas das lojas são vigiadas por aviso do Windows, sem varredura periódica.
 
@@ -34,7 +35,7 @@ O Cartucho é um launcher de emuladores. Se ele estiver instalado (pasta `%USERP
 
 ## Arte
 
-Jogos da Steam usam a arte que a própria Steam já baixou. Para os outros (e para ter mais fundos para escolher), dá para colar uma chave grátis do [SteamGridDB](https://www.steamgriddb.com/profile/preferences/api) nos Ajustes. A chave fica só no seu computador. Sem chave, o Acervo usa a arte da loja ou um cartão com o nome do jogo.
+Jogos da Steam usam a arte que a própria Steam já baixou. Para os outros (e para ter mais fundos para escolher), dá para colar uma chave grátis do [SteamGridDB](https://www.steamgriddb.com/profile/preferences/api) nos Ajustes. A chave fica só no seu computador. Sem chave, o Acervo usa a arte da loja ou um cartão com o nome do jogo. Num jogo adicionado à mão, as artes que você escolher (capa, fundo, logo e ícone) vêm antes de tudo.
 
 ## Instalar
 
@@ -72,6 +73,6 @@ MIT. A fonte Geist vem com a licença OFL dela (`ui/fonts/Geist-LICENSE.txt`).
 
 ## English
 
-Acervo puts every PC game you have on one shelf: Steam, Epic, Xbox (Game Pass included) and Cartucho (an emulator launcher), with hours played, art and a Play button. It only reads the files each store keeps (it never scans your drives), shows the saved list at once and re-reads only what changed. A tiny tray process counts your hours, starts with Windows (optional) and sits at 0 ms of CPU while idle. Art comes from Steam's own cache; paste a free SteamGridDB key in Settings for the rest. It never uses the Steam Web API. With [ilha](https://github.com/FelipeWASD83/ilha) 4.6.0 or later open, the island's pill stops covering the top bar and becomes its row of recent games.
+Acervo puts every PC game you have on one shelf: Steam, Epic, Xbox (Game Pass included) and Cartucho (an emulator launcher), with hours played, art and a Play button. It only reads the files each store keeps (it never scans your drives), shows the saved list at once and re-reads only what changed. A tiny tray process counts your hours, starts with Windows (optional) and sits at 0 ms of CPU while idle. Art comes from Steam's own cache; paste a free SteamGridDB key in Settings for the rest. Games outside every store can be added by hand (Library > Add game): pick the .exe, give it a name and, if you like, your own cover, background, logo and icon. It never uses the Steam Web API. With [ilha](https://github.com/FelipeWASD83/ilha) 4.6.0 or later open, the island's pill stops covering the top bar and becomes its row of recent games.
 
 Install: download `Acervo-<version>-win-x64.zip` from the latest release, unzip, run `install.ps1` with PowerShell. To update, Settings downloads and checks the new package into Downloads; unzip it and run its `install.ps1` the same way. Per-user, no admin. Your data lives in `%USERPROFILE%\.acervo`. The interface is in English and Portuguese (follows Windows, or pick in Settings). MIT license.

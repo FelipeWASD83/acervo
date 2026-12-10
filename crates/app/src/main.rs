@@ -79,6 +79,11 @@ fn main() {
             commands::check_update,
             commands::apply_update,
             commands::bar_games,
+            commands::pick_file,
+            commands::manual_game,
+            commands::save_manual,
+            commands::remove_manual,
+            commands::test_pick,
             testmode::shot,
             testmode::test_done,
         ])

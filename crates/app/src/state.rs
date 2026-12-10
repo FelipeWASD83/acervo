@@ -30,6 +30,8 @@ pub struct AppState {
     /// Steam genres by game id, in the page's language (see details.rs).
     pub genres: RwLock<HashMap<String, Vec<String>>>,
     pub genre_round: AtomicU64,
+    /// Files picked in the add/edit sheet, by token: the page only ever sends the token back, never a path.
+    pub picked: Mutex<HashMap<String, std::path::PathBuf>>,
 }
 
 #[derive(Serialize, Clone, Default, Debug)]
@@ -81,6 +83,7 @@ impl AppState {
             window_ready: Default::default(),
             genres: RwLock::new(genres),
             genre_round: AtomicU64::new(0),
+            picked: Mutex::new(HashMap::new()),
         };
         st.reload_live();
         st

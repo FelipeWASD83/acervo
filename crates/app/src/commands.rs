@@ -5,8 +5,9 @@ use crate::state::{AppState, GameView};
 use crate::{details, island, system, update, usage, watch};
 use acervo_core::model::Source;
 use acervo_core::settings::{self, Settings};
-use acervo_core::{launch, others, paths, util};
-use serde::Serialize;
+use acervo_core::{launch, manual, others, paths, util};
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
@@ -461,4 +462,241 @@ pub fn apply_update() -> Result<String, String> {
 #[tauri::command]
 pub fn bar_games(app: AppHandle, island: State<'_, Arc<island::Island>>, games: Vec<island::BarItem>) {
     island.set_items(&app, games);
+}
+
+// ---------------------------------------------------------------- games added by hand (see acervo_core::manual)
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Picked {
+    token: String,
+    path: String,
+    /// For a program: a name to start the field with.
+    name: Option<String>,
+    /// For a picture: its address, to show it before saving.
+    preview: Option<String>,
+}
+
+fn remember_pick(st: &AppState, kind: &str, p: PathBuf) -> Result<Picked, String> {
+    let exe = kind == "exe";
+    if exe && !p.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe")) {
+        return Err("not a program".into());
+    }
+    if !exe && !art::is_image(&p) {
+        return Err("not a picture".into());
+    }
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    let token = util::hash_hex(&format!("{}|{nanos}", p.display()));
+    st.picked.lock().unwrap().insert(token.clone(), p.clone());
+    Ok(Picked {
+        name: exe.then(|| manual::suggest_name(&p)),
+        preview: (!exe).then(|| format!("http://art.localhost/{}/{token}", art::PICK)),
+        path: p.to_string_lossy().into_owned(),
+        token,
+    })
+}
+
+/// Opens the file dialog for the program ("exe") or one kind of picture (cover, hero, logo, icon).
+#[tauri::command(async)]
+pub fn pick_file(app: AppHandle, st: St<'_>, kind: String) -> Result<Option<Picked>, String> {
+    let exe = kind == "exe";
+    if !exe && !art::KINDS.contains(&kind.as_str()) {
+        return Err("unknown kind".into());
+    }
+    let d = app.dialog().file();
+    let d = if exe { d.add_filter("Programa", &["exe"]) } else { d.add_filter("Imagem", &art::IMAGE_EXTS) };
+    let Some(p) = d.blocking_pick_file() else { return Ok(None) };
+    let p = p.into_path().map_err(|e| e.to_string())?;
+    remember_pick(&st, &kind, p).map(Some)
+}
+
+/// What the edit sheet starts with.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ManualInfo {
+    name: String,
+    exe: String,
+    exe_found: bool,
+    art: HashMap<String, Option<String>>,
+}
+
+#[tauri::command]
+pub fn manual_game(id: String) -> Result<ManualInfo, String> {
+    let m = manual::load().into_iter().find(|g| g.id == id).ok_or("game not found")?;
+    Ok(ManualInfo {
+        exe_found: Path::new(&m.exe).is_file(),
+        art: art::KINDS.iter().map(|k| (k.to_string(), art::own_url(&id, k))).collect(),
+        name: m.name,
+        exe: m.exe,
+    })
+}
+
+#[derive(Deserialize)]
+pub struct ManualForm {
+    name: String,
+    /// Token of a picked program; None keeps the one there (edit).
+    exe: Option<String>,
+    /// Per kind: a picked picture's token, or "" to drop the one there. Kinds left out stay as they are.
+    #[serde(default)]
+    art: HashMap<String, String>,
+}
+
+fn picked_path(st: &AppState, token: &str) -> Result<PathBuf, String> {
+    st.picked.lock().unwrap().get(token).cloned().ok_or_else(|| "pick again".to_string())
+}
+
+/// Adds a game by hand (`id` None) or changes one that was added by hand.
+#[tauri::command(async)]
+pub fn save_manual(app: AppHandle, st: St<'_>, id: Option<String>, form: ManualForm) -> Result<GameView, String> {
+    let name: String = form.name.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(120).collect();
+    if name.is_empty() {
+        return Err("empty name".into());
+    }
+    let exe = match &form.exe {
+        Some(t) => Some(picked_path(&st, t)?),
+        None => None,
+    };
+    if let Some(e) = &exe {
+        if !e.extension().is_some_and(|x| x.eq_ignore_ascii_case("exe")) || !e.is_file() {
+            return Err("not a program".into());
+        }
+    }
+    let mut list = manual::load();
+    let exe_s = exe.as_ref().map(|e| e.to_string_lossy().into_owned());
+    if let Some(e) = &exe_s {
+        if list.iter().any(|g| Some(&g.id) != id.as_ref() && util::norm_path(&g.exe) == util::norm_path(e)) {
+            return Err("exists".into());
+        }
+    }
+    let id = match id {
+        Some(id) => {
+            let g = list.iter_mut().find(|g| g.id == id).ok_or("game not found")?;
+            g.name = name;
+            if let Some(e) = exe_s {
+                g.exe = e;
+            }
+            id
+        }
+        None => {
+            let e = exe_s.ok_or("no program")?;
+            let id = manual::new_id(&e, &list);
+            list.push(manual::ManualGame { id: id.clone(), name, exe: e, added: util::now_secs() });
+            id
+        }
+    };
+    for (kind, v) in &form.art {
+        if !art::KINDS.contains(&kind.as_str()) {
+            continue;
+        }
+        if v.is_empty() {
+            art::remove_own(&id, kind);
+        } else {
+            art::save_own(&id, kind, &picked_path(&st, v)?)?;
+        }
+        if kind == "hero" {
+            // a new background of their own replaces one picked earlier in "Change background"
+            st.with_db(|d| d.set_background(&id, None))?;
+        }
+    }
+    manual::save(&list).map_err(|e| e.to_string())?;
+    st.picked.lock().unwrap().clear();
+    paths::log_line("app", &format!("game added by hand saved: {id}"));
+    watch::refresh_now(&app, &st, false);
+    st.art.enqueue([id.clone()]);
+    let v = view_or_err(&st, &id)?;
+    let _ = app.emit("game", &v);
+    Ok(v)
+}
+
+/// Takes a game added by hand off the shelf, with the pictures the app copied for it (the hours stay in the database,
+/// and come back if the same program is added again).
+#[tauri::command(async)]
+pub fn remove_manual(app: AppHandle, st: St<'_>, id: String) -> Result<Vec<GameView>, String> {
+    let mut list = manual::load();
+    let before = list.len();
+    list.retain(|g| g.id != id);
+    if list.len() == before {
+        return Err("game not found".into());
+    }
+    manual::save(&list).map_err(|e| e.to_string())?;
+    let _ = std::fs::remove_dir_all(art::game_dir(&id));
+    {
+        let mut s = st.settings.lock().unwrap();
+        if s.featured == id {
+            s.featured.clear();
+            if !st.opts.is_test() {
+                let _ = s.save();
+            }
+        }
+    }
+    paths::log_line("app", &format!("game added by hand removed: {id}"));
+    watch::refresh_now(&app, &st, false);
+    Ok(st.views())
+}
+
+/// Test runs only: makes an invented program and invented pictures in the test data folder and picks them, so the
+/// sheet can be photographed without a file dialog. The program is never run.
+#[tauri::command(async)]
+pub fn test_pick(st: St<'_>, kind: String) -> Result<Picked, String> {
+    if !st.opts.is_test() {
+        return Err("not in test mode".into());
+    }
+    let dir = paths::data_dir().join("test-manual");
+    let p = match kind.as_str() {
+        "exe" => {
+            let d = dir.join("Caverna de Teste");
+            std::fs::create_dir_all(&d).map_err(|e| e.to_string())?;
+            let p = d.join("game.exe");
+            std::fs::write(&p, b"MZ not a real program").map_err(|e| e.to_string())?;
+            p
+        }
+        k if art::KINDS.contains(&k) => {
+            std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+            let p = dir.join(format!("{k}.png"));
+            test_picture(k).save(&p).map_err(|e| e.to_string())?;
+            p
+        }
+        _ => return Err("unknown kind".into()),
+    };
+    remember_pick(&st, &kind, p)
+}
+
+/// Invented art: gradients and shapes in two colours, sized like each kind.
+fn test_picture(kind: &str) -> image::RgbaImage {
+    let (w, h) = match kind {
+        "cover" => (600, 900),
+        "hero" => (1920, 620),
+        "logo" => (800, 260),
+        _ => (256, 256),
+    };
+    let (a, b) = ([28.0f32, 92.0, 120.0], [214.0f32, 120.0, 64.0]);
+    image::RgbaImage::from_fn(w, h, |x, y| {
+        let (fx, fy) = (x as f32 / w as f32, y as f32 / h as f32);
+        let (cx, cy) = (fx - 0.5, (fy - 0.5) * h as f32 / w as f32);
+        let r = (cx * cx + cy * cy).sqrt();
+        match kind {
+            "logo" => {
+                // three rounded bars, white, on nothing
+                let bar = (0..3).any(|i| {
+                    let x0 = 0.08 + i as f32 * 0.3;
+                    fx > x0 && fx < x0 + 0.24 && fy > 0.28 && fy < 0.72
+                });
+                if bar { image::Rgba([245, 242, 236, 255]) } else { image::Rgba([0, 0, 0, 0]) }
+            }
+            "icon" => {
+                if r < 0.46 {
+                    let t = fy;
+                    image::Rgba([(a[0] + (b[0] - a[0]) * t) as u8, (a[1] + (b[1] - a[1]) * t) as u8, (a[2] + (b[2] - a[2]) * t) as u8, 255])
+                } else {
+                    image::Rgba([0, 0, 0, 0])
+                }
+            }
+            _ => {
+                let t = (fy * 0.7 + fx * 0.3).clamp(0.0, 1.0);
+                let sun = if r < 0.18 { 1.0 } else { 0.0 };
+                let mix = |i: usize| (a[i] + (b[i] - a[i]) * t + sun * 40.0).min(255.0) as u8;
+                image::Rgba([mix(0), mix(1), mix(2), 255])
+            }
+        }
+    })
 }

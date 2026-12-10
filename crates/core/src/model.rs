@@ -8,6 +8,8 @@ pub enum Source {
     Xbox,
     Cartucho,
     Other,
+    /// Added by hand: the person picked the program (see manual.rs).
+    Manual,
 }
 
 impl Source {
@@ -18,6 +20,7 @@ impl Source {
             Source::Xbox => "xbox",
             Source::Cartucho => "cartucho",
             Source::Other => "other",
+            Source::Manual => "manual",
         }
     }
 }

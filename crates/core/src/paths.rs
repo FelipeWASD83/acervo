@@ -32,6 +32,9 @@ pub fn db_file() -> PathBuf {
 pub fn live_file() -> PathBuf {
     data_dir().join("live.json")
 }
+pub fn manual_file() -> PathBuf {
+    data_dir().join("manual.json")
+}
 pub fn art_dir() -> PathBuf {
     data_dir().join("art")
 }

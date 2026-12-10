@@ -96,6 +96,38 @@ window.runTest = async function (mode) {
       // the "Outros" game page shows the executable chooser
       const other = state.games.find((g) => g.source === "other");
       if (other) { state.gameId = other.id; show("game"); await sleep(800); await shot("6-game-other"); }
+      // a game added by hand, with an invented program and invented pictures in the test data folder (never run)
+      openManual();
+      await sleep(300);
+      await shot("9-add-empty");
+      for (const k of ["exe", "cover", "hero", "logo", "icon"]) manualPicked(k, await invoke("test_pick", { kind: k }));
+      await shot("9-add-filled");
+      await saveManual();
+      await sleep(1200);
+      const mine = state.games.find((g) => g.source === "manual");
+      report.manual = mine ? { name: mine.name, art: Object.fromEntries(Object.entries(mine.art).map(([k, v]) => [k, !!v])), color: mine.color } : null;
+      if (mine) {
+        await shot("9-manual-game");
+        feature(mine.id);
+        show("home");
+        await shot("9-manual-home");
+        show("library");
+        await libShot("manual", { store: "manual" });
+        await openManual(mine.id);
+        await shot("9-manual-edit");
+        manualForm.art.logo = ""; manualForm.preview.logo = null;
+        manualForm.name = "Caverna Renomeada";
+        await saveManual();
+        await sleep(600);
+        const after = state.byId.get(mine.id);
+        report.manualEdited = { name: after.name, logo: !!after.art.logo, cover: !!after.art.cover };
+        await openManual(mine.id);
+        confirmRemoveManual(mine.id);
+        await shot("9-manual-remove");
+        document.getElementById("manual-del").click();
+        await sleep(1200);
+        report.manualLeft = state.games.filter((g) => g.source === "manual").length;
+      }
       const noArt = state.games.find((g) => !g.art.cover);
       report.noCover = state.games.filter((g) => !g.art.cover).map((g) => g.source);
       if (noArt) report.example = noArt.source;

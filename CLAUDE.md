@@ -9,11 +9,15 @@ App em Rust (Tauri 2.13, WebView2) mais um processo de bandeja em Rust puro que 
 - `crates/core` (`acervo_core`): leitura das lojas (`steam.rs`, `epic.rs`, `xbox.rs`, `cartucho.rs`, `others.rs`),
   `library.rs` (lista salva + releitura só do que mudou, por mtime), `db.rs` (SQLite: sessões, favorito, oculto,
   coleções; a coluna `hidden` entra sozinha num banco antigo), `hours.rs`,
-  `launch.rs` (o comando do Jogar), `settings.rs`, `paths.rs` (pasta de dados `%USERPROFILE%\.acervo`).
+  `manual.rs` (jogos adicionados à mão: `manual.json` na pasta de dados, id `manual:<hash do exe>`, que volta igual se o mesmo exe for adicionado de novo), `launch.rs` (o comando do Jogar), `settings.rs`, `paths.rs` (pasta de dados `%USERPROFILE%\.acervo`).
 - `crates/app` (`acervo.exe`): janela Tauri sem moldura, comandos para a interface, arte (`art.rs`, protocolo
   `http://art.localhost/<id>/<tipo>`), atualizador (`update.rs`), modo de teste escondido (`testmode.rs`, `cli.rs`).
 - `crates/tray` (`acervo-tray.exe`): vigia na bandeja. `SetWinEventHook` de janela em primeiro plano + espera no
   processo; sem varredura periódica.
+- Artes próprias (jogo adicionado à mão): `art.rs` copia a imagem escolhida para `art/<id>/own-<tipo>.<ext>`, que vem
+  antes de tudo no `resolve` (só um fundo escolhido depois em Trocar fundo passa na frente; salvar um fundo próprio
+  limpa essa escolha). A página nunca manda caminho: o diálogo de arquivo devolve um token (`AppState::picked`), e a
+  prévia sai por `http://art.localhost/_pick/<token>`.
 - `crates/app/src/island.rs`: o canal com a ilha (pipe `\\.\pipe\Acervo.Bar`), que vira a fileira de jogos recentes
   quando a pílula dela está em cima da barra do topo. Contrato em `docs/canal-da-ilha.md`; mudar o formato quebra o
   módulo `acervo` da ilha (`ilha/src/Ilha/Modulos/Acervo/`): mudar os dois juntos.
@@ -75,6 +79,10 @@ Testes nunca abrem jogo de verdade (isso é com o dono). Tudo roda com pasta de 
 
 - Canal da ilha: `ACERVO_BAR_PIPE=<nome>` com `--shots` abre o canal num pipe de teste (sem a variável, teste não
   abre canal nenhum); o `--shots` tira também `1-home-ilha` (barra encaixada, simulada).
+- Jogo adicionado à mão: o `--shots` adiciona um jogo inventado (`test_pick`, só em modo de teste, cria um `game.exe`
+  falso e quatro PNGs inventados em `<ACERVO_HOME>\test-manual`; o exe nunca é aberto), fotografa a janela vazia e
+  preenchida, a página, o Início, o filtro, a edição e a remoção, e apaga o jogo no fim (`report.json`: `manual`,
+  `manualEdited`, `manualLeft`).
 - `acervo.exe --plan <arquivo>`: escreve o comando do Jogar de cada jogo, sem abrir nada.
 - `acervo.exe --shots <pasta>`: janela fora de todos os monitores, 3440 × 1440 físicos, fotos de Início, página do
   jogo, troca de fundo, biblioteca em cada filtro e Ajustes, na GPU integrada. Relatório em `report.json`.
@@ -94,5 +102,5 @@ Testes nunca abrem jogo de verdade (isso é com o dono). Tudo roda com pasta de 
 
 ## Versão
 
-`1.3.0`. A versão mora no `Cargo.toml` da raiz (`[workspace.package]`) e no `crates/app/tauri.conf.json`; os dois
+`1.4.0`. A versão mora no `Cargo.toml` da raiz (`[workspace.package]`) e no `crates/app/tauri.conf.json`; os dois
 andam juntos com o topo do `CHANGELOG.md`.
