@@ -12,8 +12,41 @@ pub struct ManualGame {
     pub id: String,
     pub name: String,
     pub exe: String,
+    /// Launch arguments as typed (split by `split_args` when the game starts).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub args: String,
     #[serde(default)]
     pub added: i64,
+}
+
+/// Splits arguments the way a shortcut's target line reads: spaces separate, double quotes keep spaces inside one
+/// argument (`-path "X:\My Saves"` gives two).
+pub fn split_args(s: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let (mut quoted, mut any) = (false, false);
+    for c in s.chars() {
+        match c {
+            '"' => {
+                quoted = !quoted;
+                any = true;
+            }
+            c if c.is_whitespace() && !quoted => {
+                if any {
+                    out.push(std::mem::take(&mut cur));
+                    any = false;
+                }
+            }
+            c => {
+                cur.push(c);
+                any = true;
+            }
+        }
+    }
+    if any {
+        out.push(cur);
+    }
+    out
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -44,7 +77,7 @@ pub fn to_game(m: &ManualGame) -> Game {
         // like the "Outros" games: a program started from the game's folder counts as playing it
         g.match_dirs = vec![dir.clone()];
     }
-    g.launch = Some(Launch::Exe { exe: m.exe.clone(), args: vec![], cwd: dir });
+    g.launch = Some(Launch::Exe { exe: m.exe.clone(), args: split_args(&m.args), cwd: dir });
     g.src = Some(m.exe.clone());
     g
 }
@@ -105,7 +138,7 @@ mod tests {
 
     #[test]
     fn game_and_ids() {
-        let m = ManualGame { id: "manual:1".into(), name: "Caverna".into(), exe: r"X:\Jogos\Caverna\caverna.exe".into(), added: 0 };
+        let m = ManualGame { id: "manual:1".into(), name: "Caverna".into(), exe: r"X:\Jogos\Caverna\caverna.exe".into(), args: String::new(), added: 0 };
         let g = to_game(&m);
         assert_eq!(g.source, Some(Source::Manual));
         assert_eq!(g.install_dir.as_deref(), Some(r"X:\Jogos\Caverna"));
@@ -117,5 +150,20 @@ mod tests {
         assert_eq!(a, new_id(r"x:\jogos\caverna\CAVERNA.EXE", &[]));
         let taken = [ManualGame { id: a.clone(), ..m.clone() }];
         assert_eq!(new_id(r"X:\Jogos\Caverna\caverna.exe", &taken), format!("{a}-2"));
+
+        let with_args = ManualGame { args: r#"-windowed  -path "X:\Meus Saves" -lang=pt"#.into(), ..m.clone() };
+        let p = crate::launch::plan(&to_game(&with_args), None).unwrap();
+        assert_eq!(p.args, ["-windowed", "-path", r"X:\Meus Saves", "-lang=pt"]);
+        assert_eq!(p.display(), r#"X:\Jogos\Caverna\caverna.exe -windowed -path "X:\Meus Saves" -lang=pt"#);
+        // an old file without the field reads as no arguments
+        let old: ManualGame = serde_json::from_str(r#"{"id":"manual:1","name":"C","exe":"X:\\c.exe","added":1}"#).unwrap();
+        assert!(old.args.is_empty());
+    }
+
+    #[test]
+    fn args() {
+        assert_eq!(split_args(""), Vec::<String>::new());
+        assert_eq!(split_args("  -a   -b "), ["-a", "-b"]);
+        assert_eq!(split_args(r#"-x="a b" "" c"#), ["-x=a b", "", "c"]);
     }
 }

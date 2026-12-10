@@ -387,6 +387,11 @@ main { position: absolute; inset: 0; }
 .exe-path { flex: 1; min-width: 0; height: 40px; display: flex; align-items: center; padding: 0 var(--e4); border-radius: var(--raio-pilula); background: var(--fundo); border: 1px solid var(--borda); font-size: var(--t-peq); color: var(--texto-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; direction: rtl; text-align: left; }
 .exe-path.empty { color: var(--texto-4); direction: ltr; }
 .note.bad { color: var(--erro); }
+.mrow { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--e4); }
+.art-tile.base img.base { opacity: 0.38; transition: opacity var(--rapido) var(--curva-saida); }
+.art-tile.base:hover img.base { opacity: 0.22; }
+.art-swap { position: relative; display: inline-flex; align-items: center; gap: var(--e1); padding: 5px 10px; border-radius: 999px; background: rgba(0, 0, 0, 0.62); color: var(--texto); font-size: var(--t-mini); font-weight: 550; }
+.art-swap svg { width: 14px; height: 14px; }
 /* os quatro espaços de arte, cada um no formato em que aparece no app */
 .art-slots { display: grid; grid-template-columns: 132px minmax(0, 1fr) 210px 100px; gap: var(--e4); align-items: start; }
 .art-tile { position: relative; width: 100%; border-radius: 10px; overflow: hidden; background: var(--fundo); border: 1px dashed var(--borda-forte); display: grid; place-items: center; align-content: center; gap: var(--e1); color: var(--texto-4); font-size: var(--t-mini); transition: border-color var(--rapido) var(--curva-saida), color var(--rapido) var(--curva-saida); }

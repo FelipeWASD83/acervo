@@ -83,6 +83,8 @@ fn main() {
             commands::manual_game,
             commands::save_manual,
             commands::remove_manual,
+            commands::game_art,
+            commands::save_art,
             commands::test_pick,
             testmode::shot,
             testmode::test_done,

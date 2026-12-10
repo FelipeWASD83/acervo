@@ -91,10 +91,12 @@ pub fn resolve(g: &Game, m: &Meta, kind: &str) -> Option<PathBuf> {
         _ => None,
     };
     let chosen_bg = if kind == "hero" { m.background.as_ref().map(PathBuf::from).filter(|p| p.is_file()) } else { None };
-    // the person's own pictures (a game added by hand) win over everything but a background chosen later
+    // the person's own pictures win over everything but a background chosen later; a game added by hand gets the
+    // icon of its own program before anything downloaded
     chosen_bg
         .or_else(|| find_file(&dir, &format!("own-{kind}")))
         .or(local)
+        .or_else(|| if kind == "icon" { find_file(&dir, EXE_ICON) } else { None })
         .or_else(|| find_file(&dir, &format!("sgdb-{kind}")))
         .or_else(|| find_file(&dir, &format!("store-{kind}")))
         .or_else(|| match kind {
@@ -265,6 +267,96 @@ pub fn remove_own(id: &str, kind: &str) {
             break;
         }
     }
+}
+
+/// File stem of the icon taken from a game's own program (games added by hand).
+const EXE_ICON: &str = "exe-icon";
+
+/// Drops the icon taken from the program, so the worker takes it again (the program changed).
+pub fn forget_exe_icon(id: &str) {
+    while let Some(p) = find_file(&game_dir(id), EXE_ICON) {
+        if std::fs::remove_file(&p).is_err() {
+            break;
+        }
+    }
+}
+
+/// The program's own icon, read from its resources (the program is never run), as a 256 px picture with its
+/// transparency. None when it has no icon.
+#[cfg(windows)]
+pub fn exe_icon(exe: &Path) -> Option<image::RgbaImage> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::Win32::Graphics::Gdi::{CreateCompatibleDC, DeleteDC, DeleteObject, GetDIBits, GetObjectW, BITMAP, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HBITMAP, HGDIOBJ};
+    use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, GetIconInfo, PrivateExtractIconsW, HICON, ICONINFO};
+    const SIZE: i32 = 256;
+    let wide: Vec<u16> = exe.as_os_str().encode_wide().collect();
+    if wide.len() >= 260 {
+        return None;
+    }
+    let mut name = [0u16; 260];
+    name[..wide.len()].copy_from_slice(&wide);
+    let mut icons = [HICON::default(); 1];
+    let mut ids = [0u32; 1];
+    let n = unsafe { PrivateExtractIconsW(&name, 0, SIZE, SIZE, Some(&mut icons), Some(ids.as_mut_ptr()), 0) };
+    if n == 0 || n == u32::MAX || icons[0].is_invalid() {
+        return None;
+    }
+    let icon = icons[0];
+    let mut info = ICONINFO::default();
+    let got = unsafe { GetIconInfo(icon, &mut info) }.is_ok();
+    // reads a bitmap as top-down 32-bit BGRA
+    let read = |bmp: HBITMAP| -> Option<(u32, u32, Vec<u8>)> {
+        if bmp.is_invalid() {
+            return None;
+        }
+        let mut b = BITMAP::default();
+        if unsafe { GetObjectW(HGDIOBJ(bmp.0), std::mem::size_of::<BITMAP>() as i32, Some(&mut b as *mut _ as *mut _)) } == 0 {
+            return None;
+        }
+        let (w, h) = (b.bmWidth, b.bmHeight);
+        if w <= 0 || h <= 0 {
+            return None;
+        }
+        let mut bi = BITMAPINFO::default();
+        bi.bmiHeader = BITMAPINFOHEADER { biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32, biWidth: w, biHeight: -h, biPlanes: 1, biBitCount: 32, biCompression: BI_RGB.0, ..Default::default() };
+        let mut buf = vec![0u8; (w * h * 4) as usize];
+        let dc = unsafe { CreateCompatibleDC(None) };
+        let lines = unsafe { GetDIBits(dc, bmp, 0, h as u32, Some(buf.as_mut_ptr() as *mut _), &mut bi, DIB_RGB_COLORS) };
+        unsafe {
+            let _ = DeleteDC(dc);
+        }
+        (lines == h).then_some((w as u32, h as u32, buf))
+    };
+    let color = if got { read(info.hbmColor) } else { None };
+    let mask = if got { read(info.hbmMask) } else { None };
+    unsafe {
+        if got {
+            let _ = DeleteObject(HGDIOBJ(info.hbmColor.0));
+            let _ = DeleteObject(HGDIOBJ(info.hbmMask.0));
+        }
+        let _ = DestroyIcon(icon);
+    }
+    let (w, h, mut px) = color?;
+    // old icons keep the transparency in the mask (white = see-through) and leave alpha at 0
+    if px.chunks(4).all(|c| c[3] == 0) {
+        let (mw, _, m) = mask?;
+        if mw != w {
+            return None;
+        }
+        for (c, mk) in px.chunks_mut(4).zip(m.chunks(4)) {
+            c[3] = if mk[0] == 0 { 255 } else { 0 };
+        }
+    }
+    for c in px.chunks_mut(4) {
+        c.swap(0, 2);
+    }
+    let img = image::RgbaImage::from_raw(w, h, px)?;
+    img.pixels().any(|p| p.0[3] > 0).then_some(img)
+}
+
+#[cfg(not(windows))]
+pub fn exe_icon(_exe: &Path) -> Option<image::RgbaImage> {
+    None
 }
 
 /// The game's own picture of one kind, as an address for the page (None when it has none).
@@ -488,6 +580,19 @@ fn work(st: &AppState, id: &str) -> bool {
     let mut changed = false;
     let tried = st.art.index.lock().unwrap().tried.get(id).cloned().unwrap_or_default();
 
+    // a game added by hand: the icon of its own program, unless the person picked one
+    if g.source == Some(Source::Manual) && find_file(&dir, "own-icon").is_none() && find_file(&dir, EXE_ICON).is_none() {
+        if let Some(img) = g.src.as_deref().map(Path::new).filter(|p| p.is_file()).and_then(exe_icon) {
+            let mut png = Vec::new();
+            if img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).is_ok()
+                && std::fs::create_dir_all(&dir).is_ok()
+                && util::write_atomic(&dir.join(format!("{EXE_ICON}.png")), &png).is_ok()
+            {
+                changed = true;
+            }
+        }
+    }
+
     let store = [("cover", &g.store_art.cover), ("hero", &g.store_art.hero), ("logo", &g.store_art.logo)];
     if store.iter().any(|(_, u)| u.is_some()) && now - tried.store_at > RETRY_SECS {
         for (kind, u) in store {
@@ -547,4 +652,22 @@ pub fn start_worker(app: AppHandle, st: Arc<AppState>) {
             }
         }
     });
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use std::path::Path;
+
+    #[test]
+    fn icon_from_a_program() {
+        let windir = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+        let img = super::exe_icon(&Path::new(&windir).join("explorer.exe")).expect("explorer.exe has an icon");
+        assert_eq!(img.dimensions(), (256, 256));
+        assert!(img.pixels().any(|p| p.0[3] == 0) && img.pixels().any(|p| p.0[3] == 255));
+
+        let dir = tempfile::tempdir().unwrap();
+        let fake = dir.path().join("game.exe");
+        std::fs::write(&fake, b"MZ not a real program").unwrap();
+        assert!(super::exe_icon(&fake).is_none());
+    }
 }

@@ -516,8 +516,13 @@ pub fn pick_file(app: AppHandle, st: St<'_>, kind: String) -> Result<Option<Pick
 pub struct ManualInfo {
     name: String,
     exe: String,
+    args: String,
     exe_found: bool,
     art: HashMap<String, Option<String>>,
+}
+
+fn own_art(id: &str) -> HashMap<String, Option<String>> {
+    art::KINDS.iter().map(|k| (k.to_string(), art::own_url(id, k))).collect()
 }
 
 #[tauri::command]
@@ -525,9 +530,10 @@ pub fn manual_game(id: String) -> Result<ManualInfo, String> {
     let m = manual::load().into_iter().find(|g| g.id == id).ok_or("game not found")?;
     Ok(ManualInfo {
         exe_found: Path::new(&m.exe).is_file(),
-        art: art::KINDS.iter().map(|k| (k.to_string(), art::own_url(&id, k))).collect(),
+        art: own_art(&id),
         name: m.name,
         exe: m.exe,
+        args: m.args,
     })
 }
 
@@ -536,6 +542,8 @@ pub struct ManualForm {
     name: String,
     /// Token of a picked program; None keeps the one there (edit).
     exe: Option<String>,
+    #[serde(default)]
+    args: String,
     /// Per kind: a picked picture's token, or "" to drop the one there. Kinds left out stay as they are.
     #[serde(default)]
     art: HashMap<String, String>,
@@ -543,6 +551,50 @@ pub struct ManualForm {
 
 fn picked_path(st: &AppState, token: &str) -> Result<PathBuf, String> {
     st.picked.lock().unwrap().get(token).cloned().ok_or_else(|| "pick again".to_string())
+}
+
+/// Checks every picked picture first (so a failure changes nothing), then copies or drops each one.
+fn apply_art(st: &AppState, id: &str, form: &HashMap<String, String>) -> Result<(), String> {
+    let mut todo = Vec::new();
+    for (kind, v) in form {
+        if !art::KINDS.contains(&kind.as_str()) {
+            continue;
+        }
+        todo.push((kind.as_str(), if v.is_empty() { None } else { Some(picked_path(st, v)?) }));
+    }
+    for (kind, src) in todo {
+        match src {
+            Some(src) => {
+                art::save_own(id, kind, &src)?;
+            }
+            None => art::remove_own(id, kind),
+        }
+        if kind == "hero" {
+            // a new background of their own replaces one picked earlier in "Change background"
+            st.with_db(|d| d.set_background(id, None))?;
+        }
+    }
+    Ok(())
+}
+
+/// The pictures of their own a game has, for the art sheet (any game).
+#[tauri::command]
+pub fn game_art(st: St<'_>, id: String) -> Result<HashMap<String, Option<String>>, String> {
+    st.game(&id).ok_or("game not found")?;
+    Ok(own_art(&id))
+}
+
+/// Puts the person's own pictures on any game (they win over the store's), or drops them (the store's come back).
+#[tauri::command(async)]
+pub fn save_art(app: AppHandle, st: St<'_>, id: String, art: HashMap<String, String>) -> Result<GameView, String> {
+    st.game(&id).ok_or("game not found")?;
+    apply_art(&st, &id, &art)?;
+    st.picked.lock().unwrap().clear();
+    paths::log_line("app", &format!("own art saved: {id}"));
+    st.art.enqueue([id.clone()]);
+    let v = view_or_err(&st, &id)?;
+    let _ = app.emit("game", &v);
+    Ok(v)
 }
 
 /// Adds a game by hand (`id` None) or changes one that was added by hand.
@@ -568,11 +620,16 @@ pub fn save_manual(app: AppHandle, st: St<'_>, id: Option<String>, form: ManualF
             return Err("exists".into());
         }
     }
+    let args: String = form.args.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(500).collect();
     let id = match id {
         Some(id) => {
             let g = list.iter_mut().find(|g| g.id == id).ok_or("game not found")?;
             g.name = name;
+            g.args = args;
             if let Some(e) = exe_s {
+                if util::norm_path(&e) != util::norm_path(&g.exe) {
+                    art::forget_exe_icon(&id);
+                }
                 g.exe = e;
             }
             id
@@ -580,24 +637,13 @@ pub fn save_manual(app: AppHandle, st: St<'_>, id: Option<String>, form: ManualF
         None => {
             let e = exe_s.ok_or("no program")?;
             let id = manual::new_id(&e, &list);
-            list.push(manual::ManualGame { id: id.clone(), name, exe: e, added: util::now_secs() });
+            // a program added again may have left the icon of an older one
+            art::forget_exe_icon(&id);
+            list.push(manual::ManualGame { id: id.clone(), name, exe: e, args, added: util::now_secs() });
             id
         }
     };
-    for (kind, v) in &form.art {
-        if !art::KINDS.contains(&kind.as_str()) {
-            continue;
-        }
-        if v.is_empty() {
-            art::remove_own(&id, kind);
-        } else {
-            art::save_own(&id, kind, &picked_path(&st, v)?)?;
-        }
-        if kind == "hero" {
-            // a new background of their own replaces one picked earlier in "Change background"
-            st.with_db(|d| d.set_background(&id, None))?;
-        }
-    }
+    apply_art(&st, &id, &form.art)?;
     manual::save(&list).map_err(|e| e.to_string())?;
     st.picked.lock().unwrap().clear();
     paths::log_line("app", &format!("game added by hand saved: {id}"));
@@ -647,7 +693,11 @@ pub fn test_pick(st: St<'_>, kind: String) -> Result<Picked, String> {
             let d = dir.join("Caverna de Teste");
             std::fs::create_dir_all(&d).map_err(|e| e.to_string())?;
             let p = d.join("game.exe");
-            std::fs::write(&p, b"MZ not a real program").map_err(|e| e.to_string())?;
+            // a copy of a program Windows itself ships, only so its icon can be read (it is never run)
+            let windir = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+            if std::fs::copy(Path::new(&windir).join("explorer.exe"), &p).is_err() {
+                std::fs::write(&p, b"MZ not a real program").map_err(|e| e.to_string())?;
+            }
             p
         }
         k if art::KINDS.contains(&k) => {

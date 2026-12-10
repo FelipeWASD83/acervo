@@ -115,18 +115,45 @@ window.runTest = async function (mode) {
         await libShot("manual", { store: "manual" });
         await openManual(mine.id);
         await shot("9-manual-edit");
-        manualForm.art.logo = ""; manualForm.preview.logo = null;
+        // drop the logo and the icon (the icon then comes from the program), and give it arguments
+        for (const k of ["logo", "icon"]) { manualForm.art[k] = ""; manualForm.preview[k] = null; }
         manualForm.name = "Caverna Renomeada";
+        manualForm.args = '-windowed -path "X:\\Meus Saves"';
         await saveManual();
-        await sleep(600);
+        for (let i = 0; i < 40 && !state.byId.get(mine.id).art.icon; i++) await sleep(100);
         const after = state.byId.get(mine.id);
-        report.manualEdited = { name: after.name, logo: !!after.art.logo, cover: !!after.art.cover };
+        const info = await invoke("manual_game", { id: mine.id });
+        report.manualEdited = { name: after.name, logo: !!after.art.logo, cover: !!after.art.cover, icon: !!after.art.icon, ownIcon: !!info.art.icon, args: info.args };
         await openManual(mine.id);
+        await shot("9-manual-edit2");
         confirmRemoveManual(mine.id);
         await shot("9-manual-remove");
         document.getElementById("manual-del").click();
         await sleep(1200);
         report.manualLeft = state.games.filter((g) => g.source === "manual").length;
+      }
+      // own pictures on a store game, then taken off again (the store's come back)
+      const store = state.games.find((g) => g.source === "steam" && g.art.cover);
+      if (store) {
+        await openArt(store.id);
+        await shot("9-art-empty");
+        for (const k of ["cover", "hero"]) manualPicked(k, await invoke("test_pick", { kind: k }));
+        await shot("9-art-filled");
+        await saveManual();
+        await sleep(600);
+        const own = await invoke("game_art", { id: store.id });
+        report.storeArt = { name: store.name, cover: !!own.cover, hero: !!own.hero, logo: !!own.logo };
+        state.gameId = store.id;
+        show("game");
+        await sleep(800);
+        await shot("9-art-game");
+        await openArt(store.id);
+        for (const k of ["cover", "hero"]) { manualForm.art[k] = ""; manualForm.preview[k] = null; }
+        await saveManual();
+        await sleep(300);
+        const left = await invoke("game_art", { id: store.id });
+        report.storeArtLeft = Object.values(left).filter(Boolean).length;
+        report.storeCoverBack = !!state.byId.get(store.id).art.cover;
       }
       const noArt = state.games.find((g) => !g.art.cover);
       report.noCover = state.games.filter((g) => !g.art.cover).map((g) => g.source);

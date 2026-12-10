@@ -246,7 +246,7 @@ function actionsHtml(g, withDetails) {
   const fav = `<button class="pill ghost ${g.favorite ? "on" : ""}" data-act="fav" aria-pressed="${g.favorite}">${ICONS.heart}${g.favorite ? t("favorited") : t("favorite")}</button>`;
   const more = withDetails
     ? `<button class="pill ghost" data-act="details">${ICONS.info}${t("details")}</button>`
-    : (g.source === "manual" ? `<button class="pill ghost" data-act="edit">${ICONS.pencil}${t("edit")}</button>` : "") +
+    : (g.source === "manual" ? `<button class="pill ghost" data-act="edit">${ICONS.pencil}${t("edit")}</button>` : `<button class="pill ghost" data-act="art">${ICONS.pencil}${t("art.edit")}</button>`) +
       `<button class="pill ghost" data-act="folder" ${g.installDir ? "" : "disabled"}>${ICONS.folder}${t("open.folder")}</button><button class="pill ghost" data-act="bg">${ICONS.image}${t("change.bg")}</button><button class="pill ghost" data-act="organize">${ICONS.stack}${t("organize")}${g.collections.length ? `<span class="pill-n">${g.collections.length}</span>` : ""}</button>`;
   return `<div class="actions">${play}${fav}${more}</div>`;
 }
@@ -302,6 +302,8 @@ async function act(action, id, btn) {
     openBackgrounds(id);
   } else if (action === "edit") {
     openManual(id);
+  } else if (action === "art") {
+    openArt(id);
   } else if (action === "organize") {
     const r = btn.getBoundingClientRect();
     openGameMenu(id, r.left, r.bottom + 8, false);
@@ -422,42 +424,88 @@ function closeSheet() {
   manualForm = null;
 }
 
-// ---------------------------------------------------------------- game added by hand: program, name and own art
+// ---------------------------------------------------------------- own art and games added by hand
 
 const ART_KINDS = ["cover", "hero", "logo", "icon"];
-// the open add/edit sheet: art[kind] is a picked file's token, or "" to drop the picture there
+// the open sheet. mode "manual": add or edit a game added by hand (program, arguments, name, art); mode "art": only
+// the pictures of any other game. art[kind] is a picked file's token, or "" to drop the picture there; base[kind] is
+// what the game shows now when it has no picture of its own (the store's), drawn dim in the empty slot
 let manualForm = null;
 
-async function openManual(id = null) {
-  const f = { id, exe: null, exePath: "", exeMissing: false, name: "", suggested: "", art: {}, preview: {} };
-  if (id) {
-    try {
-      const m = await invoke("manual_game", { id });
-      Object.assign(f, { exePath: m.exe, exeMissing: !m.exeFound, name: m.name });
-      for (const k of ART_KINDS) f.preview[k] = m.art[k] || null;
-    } catch (e) { toast(t("error", { e }), true); return; }
-  }
+// what each slot shows under an empty tile: the game's current picture, only where it is not one of its own
+function baseArt(g, own) {
+  const base = {};
+  for (const k of ART_KINDS) base[k] = g && !own[k] ? g.art[k] || null : null;
+  return base;
+}
+
+function openSheet(f) {
   manualForm = f;
   $("#sheet").hidden = false;
   $("#sheet .sheet").classList.add("medium");
   drawManual();
+}
+
+async function openManual(id = null) {
+  const f = { mode: "manual", id, exe: null, exePath: "", exeMissing: false, args: "", name: "", suggested: "", art: {}, preview: {}, base: {} };
+  if (id) {
+    try {
+      const m = await invoke("manual_game", { id });
+      Object.assign(f, { exePath: m.exe, exeMissing: !m.exeFound, name: m.name, args: m.args || "" });
+      for (const k of ART_KINDS) f.preview[k] = m.art[k] || null;
+      f.base = baseArt(state.byId.get(id), m.art);
+    } catch (e) { toast(t("error", { e }), true); return; }
+  }
+  openSheet(f);
   if (!id) $("#manual-name").focus();
+}
+
+async function openArt(id) {
+  const g = state.byId.get(id);
+  if (!g) return;
+  const f = { mode: "art", id, art: {}, preview: {}, base: {} };
+  try {
+    const own = await invoke("game_art", { id });
+    for (const k of ART_KINDS) f.preview[k] = own[k] || null;
+    f.base = baseArt(g, own);
+  } catch (e) { toast(t("error", { e }), true); return; }
+  openSheet(f);
 }
 
 function drawManual() {
   const f = manualForm;
   if (!f) return;
   const g = f.id && state.byId.get(f.id);
+  const artOnly = f.mode === "art";
   const slot = (k) => {
     const src = f.preview[k];
+    const base = !src && f.base[k];
+    const inner = src
+      ? `<img src="${esc(src)}" alt="">`
+      : base
+        ? `<img class="base" src="${esc(base)}" alt=""><span class="art-swap">${ICONS.plus}${t("art.swap")}</span>`
+        : `${ICONS.plus}<span>${t("art.pick")}</span>`;
     return `<div class="art-slot ${k}">
-      <button type="button" class="art-tile ${src ? "has" : ""}" data-pickart="${k}" title="${t("art.pick")}">${src ? `<img src="${esc(src)}" alt="">` : `${ICONS.plus}<span>${t("art.pick")}</span>`}</button>
-      <div class="art-cap"><b>${t("art." + k)}</b><span>${t("art.hint." + k)}</span>${src ? `<button type="button" class="link" data-dropart="${k}">${t("art.remove")}</button>` : ""}</div>
+      <button type="button" class="art-tile ${src ? "has" : base ? "has base" : ""}" data-pickart="${k}" title="${t("art.pick")}">${inner}</button>
+      <div class="art-cap"><b>${t("art." + k)}</b><span>${base ? t(artOnly ? "art.from.store" : "art.from.auto") : t("art.hint." + k)}</span>${src ? `<button type="button" class="link" data-dropart="${k}">${t("art.remove")}</button>` : ""}</div>
     </div>`;
   };
-  $("#sheet .sheet").innerHTML = `
-    <div class="sheet-head"><h2>${f.id ? esc(t("manual.title.edit", { name: g ? g.name : f.name })) : t("manual.title.add")}</h2></div>
-    <form class="manual" id="manual-form" autocomplete="off">
+  const title = artOnly ? t("art.title", { name: g ? g.name : "" }) : f.id ? t("manual.title.edit", { name: g ? g.name : f.name }) : t("manual.title.add");
+  const art = `
+      <div class="mfield">
+        ${artOnly ? "" : `<span class="mlabel-row">${t("manual.art")}</span>`}
+        <div class="art-slots">${ART_KINDS.map(slot).join("")}</div>
+        <p class="note">${t(artOnly ? "art.sub" : "manual.art.sub")}</p>
+      </div>`;
+  const foot = (left, label) => `
+      <div class="sheet-foot">
+        ${left}
+        <div class="actions">
+          <button class="pill primary small" type="submit">${label}</button>
+          <button class="pill ghost small" type="button" id="sheet-close">${t("cancel")}</button>
+        </div>
+      </div>`;
+  const fields = artOnly ? art + foot("<span></span>", t("save")) : `
       <div class="mfield">
         <span class="mlabel-row">${t("manual.exe")}</span>
         <div class="exe-pick">
@@ -466,25 +514,26 @@ function drawManual() {
         </div>
         ${f.exeMissing && !f.exe ? `<p class="note bad">${t("manual.exe.missing")}</p>` : ""}
       </div>
-      <div class="mfield">
-        <label for="manual-name">${t("manual.name")}</label>
-        <div class="field"><input id="manual-name" maxlength="120" spellcheck="false" placeholder="${t("manual.name.placeholder")}" value="${esc(f.name)}"></div>
-      </div>
-      <div class="mfield">
-        <span class="mlabel-row">${t("manual.art")}</span>
-        <div class="art-slots">${ART_KINDS.map(slot).join("")}</div>
-        <p class="note">${t("manual.art.sub")}</p>
-      </div>
-      <div class="sheet-foot">
-        ${f.id ? `<button type="button" class="pill ghost small warn" data-removegame>${t("manual.remove")}</button>` : "<span></span>"}
-        <div class="actions">
-          <button class="pill primary small" type="submit">${f.id ? t("save") : t("manual.add")}</button>
-          <button class="pill ghost small" type="button" id="sheet-close">${t("cancel")}</button>
+      <div class="mrow">
+        <div class="mfield">
+          <label for="manual-name">${t("manual.name")}</label>
+          <div class="field"><input id="manual-name" maxlength="120" spellcheck="false" placeholder="${t("manual.name.placeholder")}" value="${esc(f.name)}"></div>
+        </div>
+        <div class="mfield">
+          <label for="manual-args">${t("manual.args")}</label>
+          <div class="field"><input id="manual-args" maxlength="500" spellcheck="false" placeholder="${t("manual.args.placeholder")}" value="${esc(f.args)}"></div>
         </div>
       </div>
-    </form>`;
+      ${art}
+      ${foot(f.id ? `<button type="button" class="pill ghost small warn" data-removegame>${t("manual.remove")}</button>` : "<span></span>", f.id ? t("save") : t("manual.add"))}`;
+  $("#sheet .sheet").innerHTML = `
+    <div class="sheet-head"><h2>${esc(title)}</h2></div>
+    <form class="manual" id="manual-form" autocomplete="off">${fields}</form>`;
+  if (!artOnly) {
+    $("#manual-name").oninput = (e) => { f.name = e.target.value; };
+    $("#manual-args").oninput = (e) => { f.args = e.target.value; };
+  }
   $("#sheet-close").onclick = closeSheet;
-  $("#manual-name").oninput = (e) => { f.name = e.target.value; };
   $("#manual-form").onsubmit = (e) => { e.preventDefault(); saveManual(); };
   $("#manual-form").onclick = async (e) => {
     if (e.target.closest("[data-pickexe]")) return pickManual("exe");
@@ -526,10 +575,18 @@ function manualPicked(kind, r) {
 async function saveManual() {
   const f = manualForm;
   if (!f) return;
+  if (f.mode === "art") {
+    try {
+      updateGame(await invoke("save_art", { id: f.id, art: f.art }));
+      closeSheet();
+      if (state.view === "game") renderGame(); else refreshVisible();
+    } catch (e) { toast(manualError(e), true); }
+    return;
+  }
   if (!f.id && !f.exe) { toast(t("manual.noexe"), true); return; }
   if (!f.name.trim()) { toast(t("manual.noname"), true); $("#manual-name").focus(); return; }
   try {
-    const v = await invoke("save_manual", { id: f.id, form: { name: f.name, exe: f.exe, art: f.art } });
+    const v = await invoke("save_manual", { id: f.id, form: { name: f.name, exe: f.exe, args: f.args, art: f.art } });
     updateGame(v);
     closeSheet();
     if (!f.id) {
@@ -850,6 +907,7 @@ function openGameMenu(id, x, y, full) {
   items.push({ label: t("coll.new") + "…", icon: ICONS.plus, run: () => askCollectionName(null, id) });
   items.push({ sep: true });
   if (g.source === "manual") items.push({ label: t("edit") + "…", icon: ICONS.pencil, run: () => openManual(id) });
+  else items.push({ label: t("art.edit") + "…", icon: ICONS.pencil, run: () => openArt(id) });
   items.push({ label: g.hidden ? t("menu.unhide") : t("menu.hide"), icon: g.hidden ? ICONS.eye : ICONS.eyeOff, run: () => setHidden(id, !g.hidden) });
   openMenu(x, y, items);
 }

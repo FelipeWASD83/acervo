@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.5.0 (10/12/2026)
+
+**Novo**
+- Artes próprias em qualquer jogo: o botão Artes na página do jogo (e no clique direito) deixa trocar a capa, o fundo, a logo e o ícone de um jogo da Steam, Epic, Xbox, Cartucho ou Outros por imagens suas. A arte que o jogo usa agora aparece apagadinha em cada espaço; Tirar volta para a da loja. Só muda no Acervo, a loja não é tocada.
+- Jogo adicionado à mão aceita argumentos (como `-windowed`), que vão depois do programa ao jogar, como num atalho; aspas juntam um argumento com espaço.
+- Jogo adicionado à mão sem ícone escolhido usa o ícone do próprio programa, lido do arquivo sem abrir o jogo. Trocar o programa troca o ícone junto.
+
 ## 1.4.0 (10/12/2026)
 
 **Novo**
