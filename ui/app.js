@@ -572,7 +572,12 @@ $("#settings").addEventListener("click", async (e) => {
     const st = $("#upd-status");
     st.textContent = t("set.installing");
     $("#upd-apply").disabled = true;
-    try { await invoke("apply_update"); } catch (err) { st.textContent = t("error", { e: err }); st.className = "status bad"; $("#upd-apply").disabled = false; }
+    try {
+      const file = await invoke("apply_update");
+      st.textContent = t("set.downloaded", { f: file });
+      st.className = "status ok";
+      $("#upd-apply").hidden = true;
+    } catch (err) { st.textContent = t("error", { e: err }); st.className = "status bad"; $("#upd-apply").disabled = false; }
   } else if (id === "open-data") {
     invoke("open_data_folder");
   }

@@ -5,8 +5,7 @@
 //! --bench <seconds>      hidden window that measures the frame rate for that long, report in --out
 //! --size <W>x<H>         size of the hidden window (default 3440x1440)
 //! --out <dir>            where --bench writes its report
-//! --after-update <pid>   started by the updater: tells the old process it opened fine
-//! --update               updates without opening the window (checks, downloads, swaps, waits for the new one)
+//! --update               downloads and checks the newest release without opening the window
 
 use std::path::PathBuf;
 
@@ -18,7 +17,6 @@ pub struct Opts {
     pub out: Option<PathBuf>,
     pub width: u32,
     pub height: u32,
-    pub after_update: Option<u32>,
     pub update_now: bool,
 }
 
@@ -33,7 +31,6 @@ impl Opts {
                 "--bench" => o.bench = it.next().and_then(|v| v.parse().ok()),
                 "--out" => o.out = it.next().map(PathBuf::from),
                 "--update" => o.update_now = true,
-                "--after-update" => o.after_update = it.next().and_then(|v| v.parse().ok()),
                 "--size" => {
                     if let Some((w, h)) = it.next().as_deref().and_then(|v| v.split_once('x')).and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?))) {
                         o.width = w;

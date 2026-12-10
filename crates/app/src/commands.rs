@@ -53,9 +53,6 @@ pub fn ready(app: AppHandle, st: St<'_>) -> f64 {
                 let _ = w.set_focus();
             }
         }
-        if let Some(pid) = st.opts.after_update {
-            update::signal_ready(pid);
-        }
     }
     ms
 }
@@ -394,6 +391,6 @@ pub fn check_update() -> Result<update::Available, String> {
 }
 
 #[tauri::command(async)]
-pub fn apply_update(app: AppHandle) -> Result<(), String> {
-    update::apply(&app)
+pub fn apply_update() -> Result<String, String> {
+    update::download().map(|p| p.display().to_string())
 }

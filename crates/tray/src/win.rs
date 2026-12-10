@@ -167,18 +167,32 @@ pub fn main() {
     log("watcher stopped");
 }
 
+/// Closes the watcher running from this exe's own folder (another install or version keeps its watcher).
 fn quit_running() {
-    if let Ok(h) = unsafe { FindWindowW(CLASS, PCWSTR::null()) } {
+    let mine = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| util::norm_path(&d.to_string_lossy())));
+    let mut prev: Option<HWND> = None;
+    loop {
+        let Ok(h) = (unsafe { FindWindowExW(None, prev, CLASS, PCWSTR::null()) }) else { break };
+        if h.0.is_null() {
+            break;
+        }
+        prev = Some(h);
         let mut pid = 0u32;
         unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
-        unsafe {
-            let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0));
-        }
-        if let Ok(p) = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, pid) } {
+        let Ok(p) = (unsafe { OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }) else { continue };
+        let mut buf = [0u16; 1024];
+        let mut len = buf.len() as u32;
+        let dir = unsafe { QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len) }
+            .ok()
+            .and_then(|_| std::path::PathBuf::from(String::from_utf16_lossy(&buf[..len as usize])).parent().map(|d| util::norm_path(&d.to_string_lossy())));
+        if dir.is_some() && dir == mine {
             unsafe {
+                let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0));
                 WaitForSingleObject(p, 5000);
-                let _ = CloseHandle(p);
             }
+        }
+        unsafe {
+            let _ = CloseHandle(p);
         }
     }
 }

@@ -17,96 +17,30 @@ pub fn install_dir() -> Option<PathBuf> {
     std::env::current_exe().ok()?.parent().map(|p| p.to_path_buf())
 }
 
-fn parse_version(s: &str) -> Option<(u64, u64, u64)> {
-    let mut it = s.split('.');
-    let v = (it.next()?.parse().ok()?, it.next()?.parse().ok()?, it.next()?.parse().ok()?);
-    it.next().is_none().then_some(v)
-}
-
-/// The folder that holds one subfolder per version (...\Programs\Acervo), when this exe runs from such a subfolder.
-pub fn versions_root() -> Option<PathBuf> {
-    let dir = install_dir()?;
-    parse_version(&dir.file_name()?.to_string_lossy())?;
-    dir.parent().map(Path::to_path_buf)
-}
-
-/// Version folders next to `mine` that are older than it.
-pub fn older_version_dirs(root: &Path, mine: &str) -> Vec<PathBuf> {
-    let Some(me) = parse_version(mine) else { return Vec::new() };
-    std::fs::read_dir(root)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|e| e.path().is_dir())
-        .filter(|e| parse_version(&e.file_name().to_string_lossy()).is_some_and(|v| v < me))
-        .map(|e| e.path())
-        .collect()
-}
-
-/// After an update: older version folders go, on a later normal start (never right after the update). A folder that is
-/// still in use just stays for the next time.
-pub fn remove_old_versions() {
-    if is_dev_or_test() {
-        return;
-    }
-    let (Some(root), Some(dir)) = (versions_root(), install_dir()) else { return };
-    let mine = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_secs(20));
-        for old in older_version_dirs(&root, &mine) {
-            if std::fs::remove_dir_all(&old).is_ok() {
-                acervo_core::paths::log_line("app", &format!("removed old version {}", old.display()));
-            }
-        }
-    });
-}
-
-/// Points the Start Menu shortcut "Acervo" at this version when it opens an Acervo from another version folder.
+/// The person's Downloads folder.
 #[cfg(windows)]
-pub fn repoint_shortcut() {
-    use windows::core::{Interface, HSTRING, PCWSTR};
-    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoTaskMemFree, IPersistFile, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, STGM_READWRITE};
-    use windows::Win32::UI::Shell::{FOLDERID_Programs, IShellLinkW, SHGetKnownFolderPath, ShellLink, KNOWN_FOLDER_FLAG};
-    if is_dev_or_test() {
-        return;
-    }
-    let (Some(root), Some(dir)) = (versions_root(), install_dir()) else { return };
-    let me = dir.join("acervo.exe");
+pub fn downloads_dir() -> Option<PathBuf> {
+    use windows::Win32::System::Com::CoTaskMemFree;
+    use windows::Win32::UI::Shell::{FOLDERID_Downloads, SHGetKnownFolderPath, KNOWN_FOLDER_FLAG};
     unsafe {
-        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-        let Ok(p) = SHGetKnownFolderPath(&FOLDERID_Programs, KNOWN_FOLDER_FLAG(0), None) else { return };
-        let programs = p.to_string().unwrap_or_default();
+        let p = SHGetKnownFolderPath(&FOLDERID_Downloads, KNOWN_FOLDER_FLAG(0), None).ok()?;
+        let s = p.to_string().ok();
         CoTaskMemFree(Some(p.0 as *const _));
-        let lnk = PathBuf::from(programs).join("Acervo.lnk");
-        if !lnk.is_file() {
-            return;
-        }
-        let Ok(link) = CoCreateInstance::<_, IShellLinkW>(&ShellLink, None, CLSCTX_INPROC_SERVER) else { return };
-        let Ok(file) = link.cast::<IPersistFile>() else { return };
-        let lnk_h = HSTRING::from(lnk.to_string_lossy().as_ref());
-        if file.Load(&lnk_h, STGM_READWRITE).is_err() {
-            return;
-        }
-        let mut buf = [0u16; 1024];
-        if link.GetPath(&mut buf, std::ptr::null_mut(), 0).is_err() {
-            return;
-        }
-        let cur = PathBuf::from(String::from_utf16_lossy(&buf[..buf.iter().position(|&c| c == 0).unwrap_or(buf.len())]));
-        let same_root = cur.parent().and_then(Path::parent).is_some_and(|r| acervo_core::util::norm_path(&r.to_string_lossy()) == acervo_core::util::norm_path(&root.to_string_lossy()));
-        if !same_root || acervo_core::util::norm_path(&cur.to_string_lossy()) == acervo_core::util::norm_path(&me.to_string_lossy()) {
-            return;
-        }
-        let exe = HSTRING::from(me.to_string_lossy().as_ref());
-        let _ = link.SetPath(&exe);
-        let _ = link.SetWorkingDirectory(&HSTRING::from(dir.to_string_lossy().as_ref()));
-        let _ = link.SetIconLocation(&exe, 0);
-        if file.Save(PCWSTR::null(), true).is_ok() {
-            acervo_core::paths::log_line("app", &format!("Start Menu shortcut now opens {}", me.display()));
-        }
+        s.map(PathBuf::from)
     }
 }
 #[cfg(not(windows))]
-pub fn repoint_shortcut() {}
+pub fn downloads_dir() -> Option<PathBuf> {
+    None
+}
+
+/// Opens Explorer with the file selected (not in tests).
+pub fn show_in_explorer(file: &Path) {
+    if is_dev_or_test() {
+        return;
+    }
+    let _ = std::process::Command::new("explorer.exe").arg(format!("/select,{}", file.display())).spawn();
+}
 
 /// A build running from the source tree (target\debug or target\release) never registers itself to start with
 /// Windows, and neither does a run with its own data folder (tests).
@@ -189,21 +123,25 @@ pub fn ensure_tray() {
     }
 }
 
-/// Asks the tray watcher to stop (the updater replaces its exe) and waits for it.
-pub fn stop_tray() {
-    let Some(exe) = install_dir().map(|d| d.join("acervo-tray.exe")).filter(|p| p.is_file()) else { return };
-    let _ = std::process::Command::new(exe).arg("--quit").status();
+/// Turns "start with Windows" on or off: the Run key starts the tray watcher at sign-in, quietly.
+pub fn set_autostart(on: bool) {
+    if let Some(dir) = install_dir() {
+        set_autostart_at(&dir, on);
+    }
 }
 
-/// Turns "start with Windows" on or off: the Run key starts the tray watcher at sign-in, quietly.
+/// The Run key entry pointing at <dir>\acervo-tray.exe (or removed).
 #[cfg(windows)]
-pub fn set_autostart(on: bool) {
+pub fn set_autostart_at(dir: &Path, on: bool) {
     use windows::core::PCWSTR;
     use windows::Win32::System::Registry::{RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_SET_VALUE, REG_OPTION_NON_VOLATILE, REG_SZ};
     if is_dev_or_test() {
         return;
     }
-    let Some(tray) = install_dir().map(|d| d.join("acervo-tray.exe")).filter(|p| p.is_file()) else { return };
+    let tray = dir.join("acervo-tray.exe");
+    if !tray.is_file() {
+        return;
+    }
     let sub = wide(RUN_KEY);
     let name = wide("Acervo");
     let mut key = HKEY::default();
@@ -261,7 +199,7 @@ pub fn integrated_gpu_luid() -> Option<String> {
     None
 }
 #[cfg(not(windows))]
-pub fn set_autostart(_on: bool) {}
+pub fn set_autostart_at(_dir: &Path, _on: bool) {}
 #[cfg(not(windows))]
 pub fn focus_running_instance() -> bool {
     false
@@ -273,21 +211,4 @@ pub fn hold_instance_mutex() -> InstanceGuard {
 #[cfg(not(windows))]
 fn mutex_exists(_name: &str) -> bool {
     false
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn finds_only_older_version_folders() {
-        let t = tempfile::tempdir().unwrap();
-        for d in ["1.0.0", "1.0.1", "1.2.0", "1.0.1.partial", "notes", "0.9.9"] {
-            std::fs::create_dir(t.path().join(d)).unwrap();
-        }
-        let mut old: Vec<String> = older_version_dirs(t.path(), "1.0.1").iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
-        old.sort();
-        assert_eq!(old, ["0.9.9", "1.0.0"]);
-        assert!(older_version_dirs(t.path(), "dev").is_empty());
-    }
 }

@@ -26,24 +26,18 @@ fn main() {
         std::process::exit(testmode::write_plans(out));
     }
     if opts.update_now {
-        match update::apply_with(|| {}) {
-            Ok(()) => std::process::exit(0),
+        match update::download() {
+            Ok(_) => std::process::exit(0),
             Err(e) => {
                 paths::log_line("app", &format!("update: {e}"));
                 std::process::exit(1)
             }
         }
     }
-    if opts.after_update.is_none() && !opts.is_test() && system::focus_running_instance() {
+    if !opts.is_test() && system::focus_running_instance() {
         return;
     }
     let _instance = system::hold_instance_mutex();
-    if !opts.is_test() {
-        system::repoint_shortcut();
-        if opts.after_update.is_none() {
-            system::remove_old_versions();
-        }
-    }
 
     let state = Arc::new(AppState::load(opts.clone()));
     let st = state.clone();

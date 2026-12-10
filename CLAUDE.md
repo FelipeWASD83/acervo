@@ -32,20 +32,28 @@ App em Rust (Tauri 2.13, WebView2) mais um processo de bandeja em Rust puro que 
   e no histórico.
 - **Nada fixo com um usuário**: todo caminho é achado sozinho (registro, pastas conhecidas, `USERPROFILE`).
 
-## Atualizador: uma pasta por versão (não mudar sem ler isto)
+## Atualizador: assistido (não mudar sem ler isto)
 
-Instalação em `%LOCALAPPDATA%\Programs\Acervo\<versão>\`. A atualização baixa o zip da release, confere o SHA-256,
-descompacta numa **pasta nova** ao lado, abre a versão nova com `--after-update <pid>` e espera 30 s ela dizer que
-abriu; se não abrir, apaga a pasta nova e a velha continua. A nova aponta o atalho do Menu Iniciar e o início com o
-Windows para ela; as pastas velhas só são apagadas numa abertura **seguinte**.
+Instalação em `%LOCALAPPDATA%\Programs\Acervo\<versão>\`, sempre pelo `install.ps1`. O botão dos Ajustes procura a
+release, baixa o zip, confere o SHA-256 e que ele traz `acervo.exe`, `acervo-tray.exe` e `install.ps1`, grava em
+Downloads e mostra o arquivo no Explorador. A pessoa descompacta e roda o `install.ps1` de dentro: ele fecha o Acervo
+e o vigia, instala a pasta da versão nova, aponta atalho e início com o Windows para ela e apaga a pasta velha. O
+Acervo **nunca descompacta nem abre um exe** sozinho.
 
-Por quê: a primeira versão renomeava o próprio `.exe` para `.old`, punha o novo no lugar e o novo apagava o velho logo
-em seguida. O **detector de comportamento de um antivírus acusou `PDM:Trojan.Win32.Generic`** (09/12/2026): é o padrão de vírus que se substitui
-e se apaga. Não voltar a renomear, sobrescrever ou apagar o executável que está rodando.
+Por quê (testado em 09/12/2026 com o detector de comportamento de um antivírus, que acusou `PDM:Trojan.Win32.Generic`
+em todas as tentativas automáticas):
+- renomear o próprio exe para `.old`, pôr o novo no lugar e apagar o velho: acusado;
+- abrir a versão nova descompactada numa pasta ao lado, mesmo sendo outra build de verdade e com janela: acusado;
+- só descompactar e deixar a pessoa abrir pelo Menu Iniciar: a descompactação passa, mas o exe é acusado ao abrir,
+  quem quer que abra. O antivírus marca o exe pela origem (criado por programa sem assinatura).
+- os mesmos arquivos descompactados pelo Explorador e copiados pelo PowerShell (`install.ps1`) rodam sem aviso.
 
-Teste do atualizador: o pacote de teste **tem de ser outro executável** (uma build de verdade com outra versão), nunca
-uma cópia byte a byte do que está rodando: programa que grava uma cópia de si mesmo e executa também é padrão de vírus,
-e o antivírus apagou a cópia nas duas vezes. Cada teste desses pode abrir aviso do antivírus na tela: avisar antes.
+A volta automática deixou de existir: se a versão nova não abrir, rodar o `install.ps1` do zip da versão anterior.
+A saída que devolve o "um clique" é assinar os executáveis (custo anual, decisão do dono).
+
+Teste do atualizador: `acervo.exe --update` com `ACERVO_UPDATE_FEED` (feed local) e `ACERVO_DOWNLOAD_DIR` (pasta
+de teste) só baixa e confere; não abre exe nenhum, então não dispara o antivírus. Testar a troca de versão é rodar o
+`install.ps1` de um pacote do `tools\build.ps1`.
 
 ## Como testar sem abrir jogo nenhum
 
@@ -55,7 +63,7 @@ Testes nunca abrem jogo de verdade (isso é com o dono). Tudo roda com pasta de 
 - `acervo.exe --shots <pasta>`: janela fora de todos os monitores, 3440 × 1440 físicos, fotos de Início, página do
   jogo, troca de fundo, biblioteca em cada filtro e Ajustes, na GPU integrada. Relatório em `report.json`.
 - `acervo.exe --bench <segundos> --out <pasta>`: mede o fps (só com a RTX livre, `nvidia-smi`).
-- `acervo.exe --update` com `ACERVO_UPDATE_FEED=<json local>`: atualização sem janela, para o teste acima.
+- `acervo.exe --update` com `ACERVO_UPDATE_FEED=<json local>` e `ACERVO_DOWNLOAD_DIR`: baixa e confere sem janela.
 - `cargo run --release -p acervo_core --example scan`: leitura das lojas com tempos.
 - `cargo run --release -p acervo_core --example fakegame -- <segundos>`: "jogo" falso para testar a contagem de horas.
 - Variáveis para apontar lojas falsas: `ACERVO_STEAM_DIR`, `ACERVO_EPIC_DIR`, `ACERVO_XBOX_ROOTS`, `ACERVO_CARTUCHO_DIR`.

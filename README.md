@@ -11,7 +11,7 @@ Todos os seus jogos de PC numa estante só: Steam, Epic, Xbox (Game Pass incluí
 - **Página do jogo**: descrição, origem, horas, última vez, tamanho, pasta e "Trocar fundo", que deixa escolher entre as artes disponíveis ou uma imagem sua.
 - **Horas**: um processo pequeno na bandeja anota quanto tempo cada jogo fica aberto. Ele começa com o Windows (dá para desligar nos Ajustes) e não fica varrendo nada: o Windows avisa quando um programa abre. Parado, gasta 0 ms de CPU por minuto e uns 15 MB de memória. A Steam já traz o histórico dela.
 - **Uso de CPU e GPU** num canto da janela (dá para esconder).
-- **Atualização** pelo próprio app, pelas releases deste repositório.
+- **Atualização**: nos Ajustes, o Acervo procura a versão nova nas releases deste repositório, baixa, confere o SHA-256 e deixa o zip na pasta Downloads. Aí é descompactar e rodar o `install.ps1` dele, que fecha o Acervo, instala a versão nova e mantém suas horas.
 
 ## Como ele acha os jogos
 
@@ -73,4 +73,4 @@ MIT. A fonte Geist vem com a licença OFL dela (`ui/fonts/Geist-LICENSE.txt`).
 
 Acervo puts every PC game you have on one shelf: Steam, Epic, Xbox (Game Pass included) and Cartucho (an emulator launcher), with hours played, art and a Play button. It only reads the files each store keeps (it never scans your drives), shows the saved list at once and re-reads only what changed. A tiny tray process counts your hours, starts with Windows (optional) and sits at 0 ms of CPU while idle. Art comes from Steam's own cache; paste a free SteamGridDB key in Settings for the rest. It never uses the Steam Web API.
 
-Install: download `Acervo-<version>-win-x64.zip` from the latest release, unzip, run `install.ps1` with PowerShell. Per-user, no admin. Your data lives in `%USERPROFILE%\.acervo`. The interface is in English and Portuguese (follows Windows, or pick in Settings). MIT license.
+Install: download `Acervo-<version>-win-x64.zip` from the latest release, unzip, run `install.ps1` with PowerShell. To update, Settings downloads and checks the new package into Downloads; unzip it and run its `install.ps1` the same way. Per-user, no admin. Your data lives in `%USERPROFILE%\.acervo`. The interface is in English and Portuguese (follows Windows, or pick in Settings). MIT license.

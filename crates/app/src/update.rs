@@ -1,24 +1,22 @@
 //! Updating from the GitHub releases of the public repository (no token). The release carries
 //! Acervo-<version>-win-x64.zip; its SHA-256 (GitHub's own "digest" of the asset, or a .sha256 file next to it) is
-//! checked before anything is touched.
+//! checked before anything else.
 //!
-//! Each version lives in its own folder (...\Programs\Acervo\<version>\). An update unpacks the new version into a
-//! new folder next to the running one and starts it; nothing of the running version is renamed, overwritten or
-//! deleted. (Replacing its own exe and deleting the old one right away is what malware does, and antivirus behaviour
-//! detection flags exactly that.) The new version has 30 seconds to say it opened; if it does not, its folder goes and
-//! the old version keeps running. The new version points the Start Menu shortcut at itself, and an old version folder
-//! is removed only on a later start. The data folder (~/.acervo: hours, settings, art) is never touched.
+//! The update is assisted: Acervo downloads the package, checks it, saves it in the Downloads folder and shows it in
+//! Explorer. The person unzips it and runs its install.ps1, which closes Acervo, installs the new version folder,
+//! moves the shortcut and the hour counter to it and removes the old one. Acervo never unpacks or starts an exe
+//! itself: antivirus behaviour detection (a PDM:Trojan.Win32.Generic alert, tested 09/12/2026) flags any exe that
+//! an unsigned program unpacked, whoever starts it later, and it flagged replacing the running exe too. Files that
+//! Explorer unpacks and PowerShell copies are treated like a normal install. The data folder (~/.acervo) is never
+//! touched.
 
 use crate::system;
 use acervo_core::{paths, util};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
-use tauri::AppHandle;
+use std::path::PathBuf;
 
 const REPO: &str = "FelipeWASD83/acervo";
-const READY_WAIT: Duration = Duration::from_secs(30);
 
 #[derive(Serialize, Clone, Debug, Default)]
 #[serde(rename_all = "camelCase")]
@@ -90,51 +88,26 @@ fn sha256_hex(bytes: &[u8]) -> String {
     Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// Unpacks only plain file names at the top of the zip (no folders, no "..") into `dest`.
-fn unpack(zip_bytes: &[u8], dest: &Path) -> Result<Vec<String>, String> {
-    let _ = std::fs::remove_dir_all(dest);
-    std::fs::create_dir_all(dest).map_err(|e| e.to_string())?;
-    let mut z = zip::ZipArchive::new(std::io::Cursor::new(zip_bytes)).map_err(|e| e.to_string())?;
-    let mut names = Vec::new();
-    for i in 0..z.len() {
-        let mut f = z.by_index(i).map_err(|e| e.to_string())?;
-        if f.is_dir() {
-            continue;
+/// Names at the top of the package; it has to carry the app, the watcher and the installer.
+fn package_names(zip_bytes: &[u8]) -> Result<Vec<String>, String> {
+    let z = zip::ZipArchive::new(std::io::Cursor::new(zip_bytes)).map_err(|e| e.to_string())?;
+    let names: Vec<String> = z.file_names().flatten().filter(|n| !n.contains('/') && !n.contains('\\')).map(|n| n.into_owned()).collect();
+    for need in ["acervo.exe", "acervo-tray.exe", "install.ps1"] {
+        if !names.iter().any(|n| n.eq_ignore_ascii_case(need)) {
+            return Err(format!("the package has no {need}"));
         }
-        let Some(name) = f.enclosed_name().and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())) else { continue };
-        let mut out = std::fs::File::create(dest.join(&name)).map_err(|e| e.to_string())?;
-        std::io::copy(&mut f, &mut out).map_err(|e| e.to_string())?;
-        names.push(name);
-    }
-    if !names.iter().any(|n| n.eq_ignore_ascii_case("acervo.exe")) {
-        return Err("the package has no acervo.exe".into());
     }
     Ok(names)
 }
 
-fn ready_marker(pid: u32) -> PathBuf {
-    paths::update_dir().join(format!("ready-{pid}"))
-}
-
-/// Called by the new version once its window drew the library.
-pub fn signal_ready(old_pid: u32) {
-    let _ = std::fs::create_dir_all(paths::update_dir());
-    let _ = std::fs::write(ready_marker(old_pid), b"ok");
-}
-
-pub fn apply(app: &AppHandle) -> Result<(), String> {
-    let a = app.clone();
-    apply_with(move || a.exit(0))
-}
-
-/// The update itself; `exit` closes this (old) process once the new one opened.
-pub fn apply_with(exit: impl FnOnce()) -> Result<(), String> {
+/// Downloads and checks the newest release and saves it in the Downloads folder (ACERVO_DOWNLOAD_DIR in tests).
+/// Returns the saved file; the window then tells the person to unzip it and run install.ps1.
+pub fn download() -> Result<PathBuf, String> {
     let install = system::install_dir().ok_or("install folder unknown")?;
     let dev = install.components().any(|c| c.as_os_str().eq_ignore_ascii_case("target"));
     if dev && std::env::var_os("ACERVO_UPDATE_FEED").is_none() {
         return Err("this is a build from the source folder; update it with git".into());
     }
-    let root = system::versions_root().ok_or("Acervo is not installed in a version folder; install it again with install.ps1")?;
     let a = check()?;
     if !a.newer {
         return Err("already up to date".into());
@@ -147,56 +120,14 @@ pub fn apply_with(exit: impl FnOnce()) -> Result<(), String> {
     if got != want {
         return Err(format!("package SHA-256 does not match ({got} instead of {want})"));
     }
-    let target = root.join(&latest);
-    let partial = root.join(format!("{latest}.partial"));
-    let _ = std::fs::remove_dir_all(&partial);
-    let names = unpack(&bytes, &partial)?;
-    let _ = std::fs::remove_dir_all(&target);
-    std::fs::rename(&partial, &target).map_err(|e| format!("{}: {e}", target.display()))?;
-    paths::log_line("app", &format!("updating to {latest} ({} files)", names.len()));
-
-    system::stop_tray();
-    let me = std::process::id();
-    let _ = std::fs::remove_file(ready_marker(me));
-    let mut cmd = std::process::Command::new(target.join("acervo.exe"));
-    cmd.args(["--after-update", &me.to_string()]);
-    // tests only: the new version runs hidden too (for example "--shots <dir>")
-    if let Ok(extra) = std::env::var("ACERVO_UPDATE_CHILD_ARGS") {
-        cmd.args(extra.split('|').filter(|a| !a.is_empty()));
-    }
-    let give_up = |why: String| {
-        let _ = std::fs::remove_dir_all(&target);
-        system::ensure_tray();
-        paths::log_line("app", &format!("update failed, kept {}: {why}", a.current));
-        Err(why)
-    };
-    let mut child = match cmd.spawn() {
-        Ok(c) => c,
-        Err(e) => return give_up(format!("the new version did not start ({e}); kept the current one")),
-    };
-    let deadline = Instant::now() + READY_WAIT;
-    let ok = loop {
-        if ready_marker(me).is_file() {
-            break true;
-        }
-        if matches!(child.try_wait(), Ok(Some(_))) || Instant::now() > deadline {
-            break false;
-        }
-        std::thread::sleep(Duration::from_millis(200));
-    };
-    let _ = std::fs::remove_file(ready_marker(me));
-    if ok {
-        paths::log_line("app", "new version opened; closing the old one");
-        let _ = util::write_atomic(&paths::update_dir().join("last.txt"), format!("{} -> {latest}", a.current).as_bytes());
-        exit();
-        Ok(())
-    } else {
-        let _ = child.kill();
-        let _ = child.wait();
-        // the folder can stay locked for a moment after the kill
-        std::thread::sleep(Duration::from_millis(500));
-        give_up("the new version did not open in 30 seconds; went back to the current one".into())
-    }
+    package_names(&bytes)?;
+    let dir = std::env::var_os("ACERVO_DOWNLOAD_DIR").map(PathBuf::from).or_else(system::downloads_dir).ok_or("Downloads folder not found")?;
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let file = dir.join(format!("Acervo-{latest}-win-x64.zip"));
+    util::write_atomic(&file, &bytes).map_err(|e| format!("{}: {e}", file.display()))?;
+    paths::log_line("app", &format!("version {latest} downloaded and checked: {}", file.display()));
+    system::show_in_explorer(&file);
+    Ok(file)
 }
 
 #[cfg(test)]
@@ -211,7 +142,7 @@ mod tests {
     }
 
     #[test]
-    fn unpack_refuses_paths_and_needs_the_app() {
+    fn package_needs_app_watcher_and_installer() {
         use std::io::Write;
         let mut buf = std::io::Cursor::new(Vec::new());
         {
@@ -223,9 +154,17 @@ mod tests {
             z.write_all(b"app").unwrap();
             z.finish().unwrap();
         }
-        let t = tempfile::tempdir().unwrap();
-        let names = unpack(buf.get_ref(), &t.path().join("n")).unwrap();
-        assert!(names.contains(&"acervo.exe".to_string()));
-        assert!(!t.path().join("evil.exe").exists());
+        assert!(package_names(buf.get_ref()).unwrap_err().contains("acervo-tray.exe"));
+        let mut buf = std::io::Cursor::new(Vec::new());
+        {
+            let mut z = zip::ZipWriter::new(&mut buf);
+            let o: zip::write::SimpleFileOptions = Default::default();
+            for n in ["acervo.exe", "acervo-tray.exe", "install.ps1", "LICENSE"] {
+                z.start_file(n, o).unwrap();
+                z.write_all(b"x").unwrap();
+            }
+            z.finish().unwrap();
+        }
+        assert_eq!(package_names(buf.get_ref()).unwrap().len(), 4);
     }
 }

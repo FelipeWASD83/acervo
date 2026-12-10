@@ -13,5 +13,5 @@ Primeira versão.
 - Contagem de horas por um processo leve na bandeja, que inicia com o Windows (dá para desligar). A Steam traz o histórico dela; o resto é contado pelo Acervo. Cópia diária do banco de horas.
 - Arte da Steam vinda do próprio cache da Steam; SteamGridDB para o resto, com a sua chave (opcional).
 - Uso de CPU e GPU num canto da janela.
-- Atualização pelo próprio app, a partir das releases do GitHub, com conferência do SHA-256 e volta automática se a versão nova não abrir.
+- Atualização pelos Ajustes: o Acervo baixa a versão nova das releases do GitHub, confere o SHA-256 e deixa o zip em Downloads para rodar o `install.ps1` dele.
 - Interface em português e inglês.
