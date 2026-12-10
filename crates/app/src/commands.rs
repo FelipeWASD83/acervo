@@ -2,7 +2,7 @@
 
 use crate::art::{self, BgOption, BgSource};
 use crate::state::{AppState, GameView};
-use crate::{details, system, update, usage, watch};
+use crate::{details, island, system, update, usage, watch};
 use acervo_core::model::Source;
 use acervo_core::settings::{self, Settings};
 use acervo_core::{launch, others, paths, util};
@@ -51,6 +51,7 @@ pub fn ready(app: AppHandle, st: St<'_>) -> f64 {
         paths::log_line("app", &format!("library on screen {ms:.0} ms after start"));
         if let Some(w) = app.get_webview_window("main") {
             let _ = w.show();
+            app.state::<Arc<island::Island>>().window_changed(&app, &w.as_ref().window());
             if !st.opts.is_test() {
                 let _ = w.set_focus();
             }
@@ -454,4 +455,10 @@ pub fn check_update() -> Result<update::Available, String> {
 #[tauri::command(async)]
 pub fn apply_update() -> Result<String, String> {
     update::download().map(|p| p.display().to_string())
+}
+
+/// The row of recent games the page shows in its top bar, for the island (see island.rs).
+#[tauri::command]
+pub fn bar_games(app: AppHandle, island: State<'_, Arc<island::Island>>, games: Vec<island::BarItem>) {
+    island.set_items(&app, games);
 }

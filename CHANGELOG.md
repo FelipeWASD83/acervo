@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.0 (10/12/2026)
+
+**Novo**
+- Com a [ilha](https://github.com/FelipeWASD83/ilha) aberta, ela não cobre mais a barra do topo: vira a fileira de jogos recentes. Os jogos aparecem redondos na pílula dela, com o anel no jogo em destaque e o ponto verde no que está aberto, e clicar num deles põe ele em destaque. O nome do app e os botões da janela ficam pretos, na altura e no meio da pílula da ilha. Quando a janela sai de baixo dela, é minimizada ou outra janela vem para a frente, tudo volta ao normal. Precisa da ilha 4.6.0 ou mais nova; sem ela, nada muda.
+
 ## 1.2.1 (10/12/2026)
 
 **Mudou**

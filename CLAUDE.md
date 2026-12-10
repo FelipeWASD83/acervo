@@ -14,6 +14,9 @@ App em Rust (Tauri 2.13, WebView2) mais um processo de bandeja em Rust puro que 
   `http://art.localhost/<id>/<tipo>`), atualizador (`update.rs`), modo de teste escondido (`testmode.rs`, `cli.rs`).
 - `crates/tray` (`acervo-tray.exe`): vigia na bandeja. `SetWinEventHook` de janela em primeiro plano + espera no
   processo; sem varredura periódica.
+- `crates/app/src/island.rs`: o canal com a ilha (pipe `\\.\pipe\Acervo.Bar`), que vira a fileira de jogos recentes
+  quando a pílula dela está em cima da barra do topo. Contrato em `docs/canal-da-ilha.md`; mudar o formato quebra o
+  módulo `acervo` da ilha (`ilha/src/Ilha/Modulos/Acervo/`): mudar os dois juntos.
 - `ui/`: HTML/CSS/JS da janela, sem framework (`i18n.js` pt e en). Direção visual em `docs/direcao-visual.md`.
 - `tools/`: `build.ps1` (pacote da release + SHA-256), `install.ps1` (instala, atalho, início com o Windows),
   `publicar-versao.ps1` (release no GitHub: **decisão do dono**, agente não roda).
@@ -70,6 +73,8 @@ de teste) só baixa e confere; não abre exe nenhum, então não dispara o antiv
 
 Testes nunca abrem jogo de verdade (isso é com o dono). Tudo roda com pasta de dados isolada (`ACERVO_HOME`) e `ACERVO_NO_TRAY=1`:
 
+- Canal da ilha: `ACERVO_BAR_PIPE=<nome>` com `--shots` abre o canal num pipe de teste (sem a variável, teste não
+  abre canal nenhum); o `--shots` tira também `1-home-ilha` (barra encaixada, simulada).
 - `acervo.exe --plan <arquivo>`: escreve o comando do Jogar de cada jogo, sem abrir nada.
 - `acervo.exe --shots <pasta>`: janela fora de todos os monitores, 3440 × 1440 físicos, fotos de Início, página do
   jogo, troca de fundo, biblioteca em cada filtro e Ajustes, na GPU integrada. Relatório em `report.json`.
@@ -89,5 +94,5 @@ Testes nunca abrem jogo de verdade (isso é com o dono). Tudo roda com pasta de 
 
 ## Versão
 
-`1.2.1`. A versão mora no `Cargo.toml` da raiz (`[workspace.package]`) e no `crates/app/tauri.conf.json`; os dois
+`1.3.0`. A versão mora no `Cargo.toml` da raiz (`[workspace.package]`) e no `crates/app/tauri.conf.json`; os dois
 andam juntos com o topo do `CHANGELOG.md`.

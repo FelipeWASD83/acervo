@@ -135,6 +135,19 @@ img { display: block; }
 .win-btn:hover { background: rgba(255, 255, 255, 0.1); color: var(--texto); }
 .win-btn.close:hover { background: #c42b1c; color: #fff; }
 
+/* com a ilha em cima da barra: ela desenha os jogos recentes, a pílula do meio some e as outras duas ficam pretas, da
+   altura dela e no meio dela (--ilha-meio e --ilha-altura vêm do app, em px da janela) */
+.brand, .win { transition: height var(--normal) var(--curva-saida), transform var(--normal) var(--curva-saida), background-color var(--normal) var(--curva-saida); }
+.docked #recents { visibility: hidden; }
+.docked .brand, .docked .win {
+  height: var(--ilha-altura);
+  transform: translateY(calc(var(--ilha-meio) - var(--barra) / 2));
+  background: #000;
+  border-color: transparent;
+}
+.docked .win { padding: 0 3px; }
+.docked .win-btn { height: calc(var(--ilha-altura) - 8px); width: 40px; }
+
 .rail {
   position: fixed; left: var(--e4); top: 50%; transform: translateY(-50%); z-index: 20;
   display: flex; flex-direction: column; align-items: center; gap: var(--e1); padding: 6px;

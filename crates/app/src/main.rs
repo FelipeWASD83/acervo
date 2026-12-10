@@ -6,6 +6,7 @@ mod art;
 mod cli;
 mod commands;
 mod details;
+mod island;
 mod state;
 mod system;
 mod testmode;
@@ -45,6 +46,7 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(state.clone())
+        .manage(Arc::new(island::Island::default()))
         .register_asynchronous_uri_scheme_protocol("art", move |_ctx, req, responder| {
             let st = st.clone();
             std::thread::spawn(move || responder.respond(art::serve(&st, req.uri().path())));
@@ -76,6 +78,7 @@ fn main() {
             commands::usage_visible,
             commands::check_update,
             commands::apply_update,
+            commands::bar_games,
             testmode::shot,
             testmode::test_done,
         ])
@@ -89,6 +92,7 @@ fn main() {
                 system::set_autostart(s.start_with_windows);
             }
             watch::start(handle.clone(), st.clone());
+            island::start(handle.clone(), st.opts.is_test());
             usage::start(handle.clone(), st.clone());
             art::start_worker(handle.clone(), st.clone());
             if !st.opts.is_bench() {
@@ -102,7 +106,11 @@ fn main() {
         .on_window_event(|window, event| {
             let st = window.state::<Arc<AppState>>();
             match event {
-                WindowEvent::Resized(_) | WindowEvent::Moved(_) => st.remember_window(window),
+                WindowEvent::Resized(_) | WindowEvent::Moved(_) => {
+                    st.remember_window(window);
+                    island_changed(window);
+                }
+                WindowEvent::ScaleFactorChanged { .. } | WindowEvent::Focused(_) => island_changed(window),
                 WindowEvent::CloseRequested { .. } => {
                     st.remember_window(window);
                     let s = st.settings.lock().unwrap().clone();
@@ -115,6 +123,11 @@ fn main() {
         })
         .run(tauri::generate_context!())
         .expect("Acervo could not start the window");
+}
+
+fn island_changed(window: &tauri::Window) {
+    let island = window.state::<Arc<island::Island>>();
+    island.window_changed(window.app_handle(), window);
 }
 
 fn build_window(app: &tauri::App, st: &AppState, s: &Settings) -> tauri::Result<()> {

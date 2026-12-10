@@ -32,6 +32,12 @@ window.runTest = async function (mode) {
       if (withArt) feature(withArt.id);
       show("home");
       await shot("1-home");
+      // the island over the bar (what the app sends at 125%: pill 36 css px tall, centered 26 px from the top)
+      applyBar({ docked: true, center: 26, height: 36 });
+      await sleep(400);
+      await shot("1-home-ilha");
+      applyBar({ docked: false });
+      await sleep(400);
       if (withArt) { state.gameId = withArt.id; show("game"); await sleep(1200); await shot("2-game"); }
       if (withArt) { openBackgrounds(withArt.id); await sleep(1500); await shot("3-game-backgrounds"); closeSheet(); }
       show("library");

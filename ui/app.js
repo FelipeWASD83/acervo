@@ -139,6 +139,28 @@ function renderRecents() {
     return `<button class="${cls}" data-id="${esc(g.id)}" title="${esc(g.name)}" ${style}>${img ? "" : esc(initials(g.name))}</button>`;
   }).join("");
   box.hidden = list.length === 0;
+  sendBar(list, f);
+}
+
+// ---------------------------------------------------------------- the island (docs/canal-da-ilha.md)
+// With the island's pill over the window, the island draws this row and the page hides its own.
+
+let lastBar = "";
+function sendBar(list, f) {
+  const games = list.map((g) => ({ id: g.id, name: g.name, color: g.color || null, current: !!(f && f.id === g.id && state.view === "home"), playing: !!g.running }));
+  const key = JSON.stringify(games);
+  if (key === lastBar) return;
+  lastBar = key;
+  invoke("bar_games", { games }).catch(() => {});
+}
+
+function applyBar(b) {
+  const root = document.documentElement;
+  root.classList.toggle("docked", !!b.docked);
+  if (b.docked) {
+    root.style.setProperty("--ilha-meio", b.center + "px");
+    root.style.setProperty("--ilha-altura", b.height + "px");
+  }
 }
 
 $("#recents").addEventListener("click", (e) => {
@@ -964,6 +986,11 @@ async function start() {
 
   await T.event.listen("games", (ev) => { setGames(ev.payload); refreshVisible(); });
   await T.event.listen("game", (ev) => { updateGame(ev.payload); refreshVisible(); });
+  await T.event.listen("bar", (ev) => applyBar(ev.payload));
+  await T.event.listen("bar-open", (ev) => {
+    feature(ev.payload);
+    if (state.view !== "home") show("home");
+  });
   await T.event.listen("usage", (ev) => {
     const u = ev.payload;
     const el = $("#usage");
