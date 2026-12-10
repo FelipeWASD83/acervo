@@ -5,7 +5,7 @@ O pedido já fixou o rumo: escuro, a arte do jogo como protagonista, pílulas (i
 ## Fechada: Sala de cinema
 
 Sensação: abrir o app é como apagar a luz da sala; o jogo em destaque ocupa a tela e a interface some até ser chamada.
-Cor: quase preto neutro (`#0b0c0e`) e quatro níveis de cinza para texto. A única cor de destaque **vem da arte do jogo em destaque**: o Rust tira a cor dominante da imagem e ela tinge a pílula de Jogar, o anel do ícone ativo e o brilho do degradê. Cada jogo muda a cor da interface.
+Cor: quase preto neutro (`#0b0c0e`) e quatro níveis de cinza para texto. O app é **preto e branco** (desde a 1.1.0, pedido do dono): filtros, chaves e o ícone da seção ativa são brancos. A única cor **vem da arte do jogo na tela**: o Rust pega a cor mais usada da imagem (sem sombra nem branco estourado) e ela tinge a pílula de Jogar, o coração de favorito, o anel do ícone ativo e o brilho do degradê. Menus ficam em pílulas pretas: marca, recentes e botões da janela na barra de cima, seções num trilho de ícones à esquerda.
 Tipografia: Geist (sem serifa, variável, embutida no app). Título do jogo grande e apertado quando não há logo; o resto em 13 a 15 px, números tabulares nas horas.
 Movimento: troca de destaque por dissolução da arte (240 ms) e deslize curto do texto; nada balança, nada pula.
 Referência: `espetaculo-minh-pham-topo.png` (foto escura sem véu chapado, texto apoiado num degradê), `produto-linear-hero.png` (níveis de cinza sobre quase preto), pílulas do Vercel.
@@ -23,6 +23,6 @@ Por que esta: é a que deixa a arte mandar de verdade e o elemento único (a cor
 
 - Espaço: 4, 8, 12, 16, 24, 32, 48, 64.
 - Tipo: 12, 13, 15, 20, 56 (título do destaque, com `clamp`).
-- Cor: fundo `#0b0c0e`, superfície `#15171b`, texto forte `#f2f3f5`, médio `#b4b8c0`, fraco `#7d828c`, borda branco 8%, ação = cor da arte (padrão brasa `#ff8a4c`), erro `#ff6b6b`, sucesso `#4ade80`.
+- Cor: fundo `#0b0c0e`, superfície `#15171b`, texto forte `#f2f3f5`, médio `#b4b8c0`, fraco `#7d828c`, borda branco 8%, destaque do app branco `#f2f3f5`, ação = cor da arte (padrão branco), pílula de menu preta a 80%, erro `#ff6b6b`, sucesso `#4ade80`.
 - Raio: pílula 999 px, capa 10 px, painel 14 px.
 - Tempo: 150 ms (resposta de botão) e 240 ms (troca de tela), curva de saída `cubic-bezier(0.23, 1, 0.32, 1)`; respeita "reduzir movimento" do Windows.

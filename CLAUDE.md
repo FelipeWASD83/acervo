@@ -78,5 +78,5 @@ Testes nunca abrem jogo de verdade (isso é com o dono). Tudo roda com pasta de 
 
 ## Versão
 
-`1.0.0`. A versão mora no `Cargo.toml` da raiz (`[workspace.package]`) e no `crates/app/tauri.conf.json`; os dois
+`1.1.0`. A versão mora no `Cargo.toml` da raiz (`[workspace.package]`) e no `crates/app/tauri.conf.json`; os dois
 andam juntos com o topo do `CHANGELOG.md`.

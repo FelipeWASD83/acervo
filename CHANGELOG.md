@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.1.0 (09/12/2026)
+
+**Novo**
+- Início, Biblioteca e Ajustes viraram ícones numa pílula preta no lado esquerdo da janela.
+- A barra de cima ganhou pílulas pretas: a marca à esquerda, os jogos recentes no centro e os botões da janela à direita.
+
+**Mudou**
+- O app ficou preto e branco. A cor só aparece onde o jogo está na tela: o botão Jogar, o coração de favorito, o anel do jogo em destaque e o brilho do fundo pegam a cor mais usada na arte daquele jogo. Arte cinza deixa tudo em branco.
+- Atualização pelos Ajustes: o Acervo baixa a versão nova das releases do GitHub, confere o SHA-256 e deixa o zip em Downloads para rodar o `install.ps1` dele.
+
+**Corrigido**
+- Os ícones dos jogos recentes saíam cortados em cima e embaixo.
+
 ## 1.0.0 (09/12/2026)
 
 Primeira versão.
@@ -13,5 +26,5 @@ Primeira versão.
 - Contagem de horas por um processo leve na bandeja, que inicia com o Windows (dá para desligar). A Steam traz o histórico dela; o resto é contado pelo Acervo. Cópia diária do banco de horas.
 - Arte da Steam vinda do próprio cache da Steam; SteamGridDB para o resto, com a sua chave (opcional).
 - Uso de CPU e GPU num canto da janela.
-- Atualização pelos Ajustes: o Acervo baixa a versão nova das releases do GitHub, confere o SHA-256 e deixa o zip em Downloads para rodar o `install.ps1` dele.
+- Atualização pelo próprio app, a partir das releases do GitHub, com conferência do SHA-256.
 - Interface em português e inglês.

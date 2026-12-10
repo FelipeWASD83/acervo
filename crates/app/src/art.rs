@@ -152,7 +152,8 @@ impl ArtStore {
     }
 
     fn cached_color(&self, p: &Path) -> Option<String> {
-        let key = p.to_string_lossy().to_string();
+        // (keyed with the rule's version: "most used colour" replaced "most saturated pixels" in 1.1.0)
+        let key = color_key(p);
         let idx = self.index.lock().unwrap();
         idx.colors.get(&key).filter(|(m, _)| *m == stamp(p)).map(|(_, c)| c.clone())
     }
@@ -163,7 +164,7 @@ impl ArtStore {
             return false;
         }
         let Some(c) = dominant_color(p) else { return false };
-        self.index.lock().unwrap().colors.insert(p.to_string_lossy().to_string(), (stamp(p), c));
+        self.index.lock().unwrap().colors.insert(color_key(p), (stamp(p), c));
         true
     }
 
@@ -240,40 +241,62 @@ fn mime_of(p: &Path) -> &'static str {
 
 // ---------------------------------------------------------------- colour
 
-/// A colour from the picture that works as an accent on the dark interface: the average of its most saturated
-/// pixels, moved to a lightness that reads well on near-black.
+fn color_key(p: &Path) -> String {
+    format!("2|{}", p.to_string_lossy())
+}
+
+/// The colour the picture uses the most (shadows and blown-out white left out), moved to a lightness that reads well
+/// on near-black. Grey pictures give none, and the app stays black and white.
 pub fn dominant_color(p: &Path) -> Option<String> {
     let img = image::ImageReader::open(p).ok()?.with_guessed_format().ok()?.decode().ok()?;
-    let small = img.thumbnail(64, 64).to_rgb8();
-    let mut px: Vec<(f32, [f32; 3])> = small
-        .pixels()
-        .map(|p| {
-            let [r, g, b] = p.0.map(|c| c as f32 / 255.0);
-            let (mx, mn) = (r.max(g).max(b), r.min(g).min(b));
-            let sat = if mx > 0.0 { (mx - mn) / mx } else { 0.0 };
-            // vivid and not too dark or blown out counts more
-            let w = sat * (1.0 - (mx - 0.65).abs());
-            (w, [r, g, b])
-        })
-        .collect();
-    if px.is_empty() {
-        return None;
-    }
-    px.sort_by(|a, b| b.0.total_cmp(&a.0));
-    let top = &px[..(px.len() / 5).max(1)];
-    let total: f32 = top.iter().map(|(w, _)| w.max(0.001)).sum();
-    let mut c = [0f32; 3];
-    for (w, rgb) in top {
-        for i in 0..3 {
-            c[i] += rgb[i] * w.max(0.001) / total;
+    let small = img.thumbnail(96, 96).to_rgb8();
+    // 4 bits per channel: 4096 boxes of similar colour
+    let mut count = vec![0u32; 4096];
+    let mut sum = vec![[0f32; 3]; 4096];
+    for p in small.pixels() {
+        let [r, g, b] = p.0;
+        let (mx, mn) = (r.max(g).max(b), r.min(g).min(b));
+        if mx < 40 || mn > 235 {
+            continue;
+        }
+        let i = ((r as usize >> 4) << 8) | ((g as usize >> 4) << 4) | (b as usize >> 4);
+        count[i] += 1;
+        for (k, v) in [r, g, b].into_iter().enumerate() {
+            sum[i][k] += v as f32 / 255.0;
         }
     }
-    let (h, s, _) = rgb_to_hsl(c);
-    // grey pictures get the app's own ember colour instead of a muddy grey
-    if s < 0.18 {
+    // a box and its neighbours together, so a gradient of one colour beats a flat patch of another
+    let mut best = (0u32, 0usize);
+    for i in 0..4096 {
+        if count[i] == 0 {
+            continue;
+        }
+        let (r, g, b) = ((i >> 8) as i32, ((i >> 4) & 15) as i32, (i & 15) as i32);
+        let mut n = 0;
+        for dr in -1..=1 {
+            for dg in -1..=1 {
+                for db in -1..=1 {
+                    let (rr, gg, bb) = (r + dr, g + dg, b + db);
+                    if (0..16).contains(&rr) && (0..16).contains(&gg) && (0..16).contains(&bb) {
+                        n += count[((rr << 8) | (gg << 4) | bb) as usize];
+                    }
+                }
+            }
+        }
+        if n > best.0 {
+            best = (n, i);
+        }
+    }
+    let i = best.1;
+    if count[i] == 0 {
         return None;
     }
-    let rgb = hsl_to_rgb(h, s.clamp(0.45, 0.85), 0.64);
+    let c = sum[i].map(|v| v / count[i] as f32);
+    let (h, s, _) = rgb_to_hsl(c);
+    if s < 0.15 {
+        return None;
+    }
+    let rgb = hsl_to_rgb(h, s.clamp(0.45, 0.9), 0.62);
     Some(format!("#{:02x}{:02x}{:02x}", (rgb[0] * 255.0) as u8, (rgb[1] * 255.0) as u8, (rgb[2] * 255.0) as u8))
 }
 

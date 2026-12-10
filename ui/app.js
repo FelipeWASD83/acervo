@@ -81,11 +81,12 @@ function luminance(hex) {
   return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
 }
 
+// the art colour of the game on screen; without one, the app's own white
 function setAccent(color) {
-  const c = /^#[0-9a-f]{6}$/i.test(color || "") ? color : "#ff8a4c";
+  const c = /^#[0-9a-f]{6}$/i.test(color || "") ? color : "#f2f3f5";
   const root = document.documentElement.style;
-  root.setProperty("--destaque", c);
-  root.setProperty("--no-destaque", luminance(c) > 0.3 ? "#14100d" : "#ffffff");
+  root.setProperty("--arte", c);
+  root.setProperty("--no-arte", luminance(c) > 0.3 ? "#0b0c0e" : "#ffffff");
 }
 
 // ---------------------------------------------------------------- data
@@ -137,7 +138,6 @@ $("#recents").addEventListener("click", (e) => {
 function markNav() {
   document.querySelectorAll(".tab").forEach((b) => b.setAttribute("aria-current", b.dataset.view === state.view || (state.view === "game" && b.dataset.view === state.prevView) ? "page" : "false"));
   $("#open-settings").setAttribute("aria-current", state.view === "settings" ? "page" : "false");
-  document.body.classList.toggle("solid-bar", state.view === "library" || state.view === "settings");
 }
 
 document.querySelectorAll(".tab").forEach((b) => b.addEventListener("click", () => show(b.dataset.view)));
