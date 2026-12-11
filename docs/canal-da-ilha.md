@@ -50,3 +50,8 @@ a fileira dele e alinha as outras duas pílulas (o nome do app e os botões da j
 10/12/2026: o Acervo escondido (`--shots`) num pipe de teste e um script fazendo o papel da ilha (hello, fileira com as
 7 imagens feitas, encaixe ao receber `showing`, clique chegando, fileira escondida quando a pílula sai de cima da
 janela), mais a foto da barra encaixada. Do lado da ilha, o autoteste `--testar acervo` com um Acervo falso.
+
+11/12/2026 (1.7.0, o Acervo fecha sozinho ao iniciar um jogo): com um cliente fazendo o papel da ilha num pipe de
+teste, o Acervo saiu no meio da conexão e o cliente recebeu o fim do pipe na hora, sem travar. A ilha trata a queda
+como antes (zera a fileira e para de desenhar; `--testar acervo`: 27 ok, com "queda avisada" e "reset limpa"), e o
+`acervo.exe` deixa de ser a janela da frente, então a fileira não fica presa.

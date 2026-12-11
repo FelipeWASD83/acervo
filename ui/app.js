@@ -295,15 +295,30 @@ function feature(id) {
   renderRecents();
 }
 
+// Play. With "close on play" on, the program waits for the tray watcher to see the game and then closes the window
+// (events "closing" and "launch-timeout", in start()).
+async function playGame(id) {
+  const g = state.byId.get(id);
+  try {
+    const r = await invoke("play", { id });
+    toast(t(r.closing ? "opening.close" : "opening", { name: g ? g.name : "" }), false, r.closing ? 6000 : 3200);
+    state.settings.featured = id;
+    return { ok: true, closing: r.closing };
+  } catch (e) {
+    toast(t("open.failed", { e }), true, 8000);
+    return { ok: false, error: String(e) };
+  }
+}
+
+function waitText(secs) {
+  return secs >= 60 && secs % 60 === 0 ? `${secs / 60} min` : `${secs} s`;
+}
+
 async function act(action, id, btn) {
   const g = state.byId.get(id);
   if (!g) return;
   if (action === "play") {
-    try {
-      await invoke("play", { id });
-      toast(t("opening", { name: g.name }));
-      state.settings.featured = id;
-    } catch (e) { toast(t("open.failed", { e }), true); }
+    await playGame(id);
   } else if (action === "fav") {
     try { updateGame(await invoke("set_favorite", { id, on: !g.favorite })); refreshVisible(); } catch (e) { toast(t("error", { e }), true); }
   } else if (action === "details") {
@@ -846,7 +861,7 @@ $("#cover-size").addEventListener("input", (e) => {
   state.settings.coverSize = v;
   $("#grid").style.setProperty("--capa", v + "px");
   clearTimeout(sizeTimer);
-  sizeTimer = setTimeout(() => saveSettings({ coverSize: v }), 300);
+  sizeTimer = setTimeout(() => { sizeTimer = null; saveSettings({ coverSize: v }); }, 300);
 });
 let searchTimer;
 $("#search").addEventListener("input", (e) => {
@@ -1020,6 +1035,7 @@ function renderSettings() {
       <div class="row"><div class="lbl"><b>${t("set.language")}</b><span>${t("set.language.sub")}</span></div>
         <div class="seg" id="lang">${["auto", "pt", "en"].map((l) => `<button data-lang="${l}" aria-pressed="${(s.language || "auto") === l}">${l === "auto" ? t("lang.auto") : l === "pt" ? "Português" : "English"}</button>`).join("")}</div></div>
       <div class="row"><div class="lbl"><b>${t("set.startup")}</b><span>${t("set.startup.sub")}</span></div>${sw(s.startWithWindows, "startWithWindows")}</div>
+      <div class="row"><div class="lbl"><b>${t("set.closeOnPlay")}</b><span>${t("set.closeOnPlay.sub")}</span></div>${sw(s.closeOnPlay !== false, "closeOnPlay")}</div>
       <div class="row"><div class="lbl"><b>${t("set.usage")}</b><span>${t("set.usage.sub")}</span></div>${sw(s.showUsage, "showUsage")}</div>
     </div>
     <div class="group">
@@ -1130,12 +1146,12 @@ document.addEventListener("error", (e) => {
   }
 }, true);
 
-function toast(text, bad) {
+function toast(text, bad, ms = 3200) {
   const el = document.createElement("div");
-  el.className = "toast" + (bad ? " bad" : "");
+  el.className = "toast" + (bad ? " bad" : "") + (text.length > 70 ? " long" : "");
   el.textContent = text;
   $("#toasts").appendChild(el);
-  setTimeout(() => el.remove(), 3200);
+  setTimeout(() => el.remove(), ms);
 }
 
 function refreshVisible() {
@@ -1193,6 +1209,7 @@ async function start() {
   state.hasKey = b.hasKey;
   state.dataDir = b.dataDir;
   state.test = b.test;
+  state.testGame = b.testGame;
   // 1.1 kept one filter; it moves to its row once
   const old = b.settings.filter;
   if (old && old !== "all") {
@@ -1217,6 +1234,19 @@ async function start() {
   await T.event.listen("bar-open", (ev) => {
     feature(ev.payload);
     if (state.view !== "home") show("home");
+  });
+  await T.event.listen("closing", async () => {
+    // the game is up: what still waits to be saved goes now, then the program ends the process
+    if (sizeTimer) {
+      clearTimeout(sizeTimer);
+      sizeTimer = null;
+      await saveSettings({ coverSize: state.settings.coverSize });
+    }
+    invoke("close_app");
+  });
+  await T.event.listen("launch-timeout", (ev) => {
+    const g = state.byId.get(ev.payload.id);
+    toast(t("launch.timeout", { name: g ? g.name : "", time: waitText(ev.payload.secs) }), true, 20000);
   });
   await T.event.listen("usage", (ev) => {
     const u = ev.payload;

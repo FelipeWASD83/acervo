@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.7.0 (11/12/2026)
+
+**Novo**
+- O Acervo fecha sozinho quando você inicia um jogo por ele, para não deixar uns 500 MB ocupados enquanto você joga. Ele espera o jogo aparecer de verdade antes de fechar e guarda antes o que estava pendente (destaque, filtros, tamanho da janela), então abre igual depois, pelo atalho ou pelo ícone da bandeja. As horas continuam sendo contadas pelo processo da bandeja, como sempre.
+- Se o jogo não aparecer em 2 minutos (a loja atualizando o jogo antes, pedindo login) ou não abrir, o Acervo fica aberto e diz o que aconteceu.
+- Interruptor nos Ajustes, "Fechar o Acervo ao iniciar um jogo", ligado por padrão. Desligado, a janela fica aberta como antes.
+
 ## 1.6.0 (10/12/2026)
 
 **Novo**

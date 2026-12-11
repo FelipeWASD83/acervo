@@ -348,7 +348,7 @@ static SLOW: Mutex<(bool, bool)> = Mutex::new((false, false));
 /// Asks what is missing or old, one game at a time. Called at start and when games are added; a call while a round
 /// runs makes it look again at the end.
 pub fn start_worker(app: AppHandle, st: Arc<AppState>) {
-    if st.opts.is_test() {
+    if st.opts.hidden() {
         return;
     }
     if RUNNING.swap(true, Ordering::SeqCst) {

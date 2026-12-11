@@ -4,8 +4,13 @@
 use acervo_core::paths;
 use std::path::{Path, PathBuf};
 
-const APP_MUTEX: &str = "Local\\AcervoApp";
-const TRAY_MUTEX: &str = "Local\\AcervoTray";
+/// Per-session names; a test run with its own data folder gets its own (paths::instance_suffix).
+fn app_mutex() -> String {
+    format!("Local\\AcervoApp{}", paths::instance_suffix())
+}
+fn tray_mutex() -> String {
+    format!("Local\\AcervoTray{}", paths::instance_suffix())
+}
 const RUN_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 
 fn wide(s: &str) -> Vec<u16> {
@@ -73,7 +78,7 @@ pub struct InstanceGuard(#[allow(dead_code)] Option<isize>);
 pub fn hold_instance_mutex() -> InstanceGuard {
     use windows::core::PCWSTR;
     use windows::Win32::System::Threading::CreateMutexW;
-    let n = wide(APP_MUTEX);
+    let n = wide(&app_mutex());
     InstanceGuard(unsafe { CreateMutexW(None, false, PCWSTR(n.as_ptr())) }.ok().map(|h| h.0 as isize))
 }
 
@@ -82,7 +87,7 @@ pub fn hold_instance_mutex() -> InstanceGuard {
 pub fn focus_running_instance() -> bool {
     use windows::core::PCWSTR;
     use windows::Win32::UI::WindowsAndMessaging::{FindWindowExW, GetClassNameW, IsIconic, SetForegroundWindow, ShowWindow, SW_RESTORE, SW_SHOW};
-    if !mutex_exists(APP_MUTEX) {
+    if !mutex_exists(&app_mutex()) {
         return false;
     }
     let title = wide("Acervo");
@@ -94,7 +99,7 @@ pub fn focus_running_instance() -> bool {
         }
         let mut class = [0u16; 64];
         let n = unsafe { GetClassNameW(h, &mut class) } as usize;
-        if String::from_utf16_lossy(&class[..n]) != "AcervoTrayWindow" {
+        if !String::from_utf16_lossy(&class[..n]).starts_with("AcervoTrayWindow") {
             unsafe {
                 let _ = ShowWindow(h, if IsIconic(h).as_bool() { SW_RESTORE } else { SW_SHOW });
                 let _ = SetForegroundWindow(h);
@@ -106,9 +111,14 @@ pub fn focus_running_instance() -> bool {
     true
 }
 
+/// The tray watcher of this data folder is running.
+pub fn tray_running() -> bool {
+    mutex_exists(&tray_mutex())
+}
+
 /// Starts the tray watcher next to this exe when it is not running.
 pub fn ensure_tray() {
-    if std::env::var_os("ACERVO_NO_TRAY").is_some() || mutex_exists(TRAY_MUTEX) {
+    if std::env::var_os("ACERVO_NO_TRAY").is_some() || tray_running() {
         return;
     }
     let Some(exe) = install_dir().map(|d| d.join("acervo-tray.exe")).filter(|p| p.is_file()) else { return };

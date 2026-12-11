@@ -2,7 +2,7 @@
 
 use crate::art::{self, BgOption, BgSource};
 use crate::state::{AppState, GameView};
-use crate::{details, island, system, update, usage, watch};
+use crate::{autoclose, details, island, system, update, usage, watch};
 use acervo_core::model::Source;
 use acervo_core::settings::{self, Settings};
 use acervo_core::{launch, manual, others, paths, util};
@@ -27,6 +27,8 @@ pub struct Boot {
     has_cartucho: bool,
     has_key: bool,
     test: Option<&'static str>,
+    /// The game the Play test presses Play on (--play-test).
+    test_game: Option<String>,
     data_dir: String,
 }
 
@@ -40,6 +42,7 @@ pub fn boot(st: St<'_>) -> Boot {
         has_cartucho: acervo_core::cartucho::data_dir().is_some(),
         has_key: settings::sgdb_key().is_some(),
         test: st.opts.mode(),
+        test_game: st.opts.play_test.clone(),
         data_dir: paths::data_dir().to_string_lossy().into_owned(),
     }
 }
@@ -53,7 +56,7 @@ pub fn ready(app: AppHandle, st: St<'_>) -> f64 {
         if let Some(w) = app.get_webview_window("main") {
             let _ = w.show();
             app.state::<Arc<island::Island>>().window_changed(&app, &w.as_ref().window());
-            if !st.opts.is_test() {
+            if !st.opts.hidden() {
                 let _ = w.set_focus();
             }
         }
@@ -65,17 +68,38 @@ fn view_or_err(st: &AppState, id: &str) -> Result<GameView, String> {
     st.view(id).ok_or_else(|| "game not found".to_string())
 }
 
+#[derive(Serialize)]
+pub struct Played {
+    command: String,
+    /// The window closes by itself once the tray watcher sees the game (the "close on play" setting).
+    closing: bool,
+}
+
 #[tauri::command]
-pub fn play(st: St<'_>, id: String) -> Result<String, String> {
+pub fn play(app: AppHandle, st: St<'_>, id: String) -> Result<Played, String> {
     let g = st.game(&id).ok_or("game not found")?;
     let exe = st.meta(&id).exe;
     let plan = launch::plan(&g, exe.as_deref())?;
-    launch::run(&plan)?;
+    launch::run(&plan).inspect_err(|e| paths::log_line("app", &format!("play {id} failed: {e}")))?;
     paths::log_line("app", &format!("play {id}: {}", plan.display()));
-    let mut s = st.settings.lock().unwrap();
-    s.featured = id;
-    let _ = s.save();
-    Ok(plan.display())
+    let closing = {
+        let mut s = st.settings.lock().unwrap();
+        s.featured = id.clone();
+        if !st.opts.is_test() {
+            let _ = s.save();
+        }
+        s.close_on_play && !st.opts.is_test()
+    };
+    if closing {
+        autoclose::wait_for(app, st.inner().clone(), id);
+    }
+    Ok(Played { command: plan.display(), closing })
+}
+
+/// The page saved what it still had pending after "closing": the process ends now.
+#[tauri::command]
+pub fn close_app(app: AppHandle, st: St<'_>) {
+    autoclose::quit(&app, &st);
 }
 
 #[tauri::command]

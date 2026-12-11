@@ -6,6 +6,8 @@
 //! --size <W>x<H>         size of the hidden window (default 3440x1440)
 //! --out <dir>            where --bench writes its report
 //! --update               downloads and checks the newest release without opening the window
+//! --play-test <id>       hidden window that presses Play on that game like the button does, for the test of
+//!                        "close Acervo when a game starts" (report and photos in --out)
 
 use std::path::PathBuf;
 
@@ -18,6 +20,7 @@ pub struct Opts {
     pub width: u32,
     pub height: u32,
     pub update_now: bool,
+    pub play_test: Option<String>,
 }
 
 impl Opts {
@@ -31,6 +34,7 @@ impl Opts {
                 "--bench" => o.bench = it.next().and_then(|v| v.parse().ok()),
                 "--out" => o.out = it.next().map(PathBuf::from),
                 "--update" => o.update_now = true,
+                "--play-test" => o.play_test = it.next(),
                 "--size" => {
                     if let Some((w, h)) = it.next().as_deref().and_then(|v| v.split_once('x')).and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?))) {
                         o.width = w;
@@ -47,6 +51,12 @@ impl Opts {
         self.shots.is_some() || self.bench.is_some()
     }
 
+    /// Window off every monitor, never focused: the photo and bench runs, and the Play test (which otherwise runs like
+    /// the normal app: settings are saved and the window closes for real).
+    pub fn hidden(&self) -> bool {
+        self.is_test() || self.play_test.is_some()
+    }
+
     pub fn is_bench(&self) -> bool {
         self.bench.is_some()
     }
@@ -56,6 +66,8 @@ impl Opts {
             Some("shots")
         } else if self.bench.is_some() {
             Some("bench")
+        } else if self.play_test.is_some() {
+            Some("play")
         } else {
             None
         }

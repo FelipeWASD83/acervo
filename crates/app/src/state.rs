@@ -207,6 +207,14 @@ impl AppState {
         }
     }
 
+    /// Window size and every setting on disk before the process ends (closing the window, or closing after Play).
+    pub fn save_on_exit(&self, w: &tauri::Window) {
+        self.remember_window(w);
+        if !self.opts.is_test() {
+            let _ = self.settings.lock().unwrap().save();
+        }
+    }
+
     pub fn remember_window(&self, w: &tauri::Window) {
         if self.opts.is_test() {
             return;

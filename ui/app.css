@@ -459,6 +459,7 @@ main { position: absolute; inset: 0; }
 .toasts { position: fixed; left: 50%; bottom: var(--e6); transform: translateX(-50%); z-index: 50; display: flex; flex-direction: column; align-items: center; gap: var(--e2); pointer-events: none; }
 .toast { background: var(--superficie-2); border: 1px solid var(--borda-forte); color: var(--texto); padding: var(--e2) var(--e4); border-radius: var(--raio-pilula); font-size: var(--t-peq); box-shadow: 0 12px 30px -12px rgba(0, 0, 0, 0.8); animation: subir var(--normal) var(--curva-saida); }
 .toast.bad { border-color: rgba(255, 107, 107, 0.5); }
+.toast.long { max-width: min(640px, 80vw); text-align: center; text-wrap: balance; border-radius: var(--raio-painel); }
 
 @media (max-width: 1280px) {
   .g-body { grid-template-columns: 1fr; gap: var(--e6); }

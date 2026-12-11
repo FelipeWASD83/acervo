@@ -1,4 +1,4 @@
-// Hidden test runs (only when the app was started with --shots or --bench). The window is off every monitor; this
+// Hidden test runs (only when the app was started with --shots, --bench or --play-test). The window is off every monitor; this
 // script walks through the screens, asks the app for photos, measures frame rate and closes the app.
 "use strict";
 
@@ -180,6 +180,41 @@ window.runTest = async function (mode) {
       const noArt = state.games.find((g) => !g.art.cover);
       report.noCover = state.games.filter((g) => !g.art.cover).map((g) => g.source);
       if (noArt) report.example = noArt.source;
+    } else if (mode === "play") {
+      // the Play test (--play-test <id>): presses Play like the button. When the window closes by itself the app writes
+      // closed.json and this never goes on; here is what happens when it stays: a launch that fails, one that never
+      // shows up, or the setting turned off.
+      const id = state.testGame;
+      report.game = id;
+      report.closeOnPlay = state.settings.closeOnPlay;
+      // a setting changed just before (the cover size waits 300 ms to be saved): it must be on disk after closing
+      const slider = document.getElementById("cover-size");
+      slider.value = 200;
+      slider.dispatchEvent(new Event("input"));
+      if (state.byId.has(id)) { state.gameId = id; show("game"); await sleep(600); }
+      let timedOut = null;
+      await T.event.listen("launch-timeout", (ev) => { timedOut = ev.payload; });
+      const r = await playGame(id);
+      report.play = r;
+      if (!r.ok) {
+        await sleep(3000);
+        report.toasts = [...document.querySelectorAll(".toast")].map((e) => e.textContent);
+        await shot("play-failed");
+        report.result = "failed";
+      } else if (r.closing) {
+        while (!timedOut) await sleep(200);
+        await sleep(2500);
+        report.toasts = [...document.querySelectorAll(".toast")].map((e) => e.textContent);
+        await shot("play-timeout");
+        report.result = "timeout";
+      } else {
+        const until = performance.now() + 30000;
+        while (performance.now() < until && !(state.byId.get(id) || {}).running) await sleep(200);
+        report.sawRunning = !!(state.byId.get(id) || {}).running;
+        await sleep(4000);
+        await shot("play-stayed");
+        report.result = "stayed";
+      }
     } else if (mode === "bench") {
       const total = Number(new URLSearchParams(location.search).get("s")) || 12;
       const measure = async (label, seconds, step) => {

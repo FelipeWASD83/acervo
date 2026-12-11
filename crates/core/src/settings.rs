@@ -26,6 +26,8 @@ pub struct Settings {
     pub store: String,
     pub genre: String,
     pub collection: i64,
+    /// Close the window (and WebView2 with it) once a game started from it is running; the tray keeps counting.
+    pub close_on_play: bool,
 }
 
 impl Default for Settings {
@@ -48,6 +50,7 @@ impl Default for Settings {
             store: String::new(),
             genre: String::new(),
             collection: 0,
+            close_on_play: true,
         }
     }
 }

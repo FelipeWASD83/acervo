@@ -19,7 +19,11 @@ use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVE
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-const CLASS: PCWSTR = w!("AcervoTrayWindow");
+/// The watcher's window class ("AcervoTrayWindow", plus the test suffix of paths::instance_suffix).
+fn class() -> PCWSTR {
+    static NAME: std::sync::OnceLock<Vec<u16>> = std::sync::OnceLock::new();
+    PCWSTR(NAME.get_or_init(|| format!("AcervoTrayWindow{}\0", paths::instance_suffix()).encode_utf16().collect()).as_ptr())
+}
 const WM_TRAY: u32 = WM_APP + 1;
 const WM_PID_EXIT: u32 = WM_APP + 2;
 const WM_RECHECK: u32 = WM_APP + 3;
@@ -81,7 +85,7 @@ pub fn main() {
     }
 
     // one watcher per user session
-    let mutex = unsafe { CreateMutexW(None, true, w!("Local\\AcervoTray")) };
+    let mutex = unsafe { CreateMutexW(None, true, &HSTRING::from(format!("Local\\AcervoTray{}", paths::instance_suffix()))) };
     if mutex.is_err() || unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
         return;
     }
@@ -96,9 +100,9 @@ pub fn main() {
     };
 
     let hinst = unsafe { GetModuleHandleW(None) }.unwrap_or_default();
-    let wc = WNDCLASSW { lpfnWndProc: Some(wndproc), hInstance: hinst.into(), lpszClassName: CLASS, ..Default::default() };
+    let wc = WNDCLASSW { lpfnWndProc: Some(wndproc), hInstance: hinst.into(), lpszClassName: class(), ..Default::default() };
     unsafe { RegisterClassW(&wc) };
-    let hwnd = match unsafe { CreateWindowExW(WINDOW_EX_STYLE(0), CLASS, w!("Acervo"), WS_OVERLAPPED, 0, 0, 0, 0, None, None, Some(hinst.into()), None) } {
+    let hwnd = match unsafe { CreateWindowExW(WINDOW_EX_STYLE(0), class(), w!("Acervo"), WS_OVERLAPPED, 0, 0, 0, 0, None, None, Some(hinst.into()), None) } {
         Ok(h) => h,
         Err(e) => {
             log(&format!("window failed: {e}"));
@@ -172,7 +176,7 @@ fn quit_running() {
     let mine = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| util::norm_path(&d.to_string_lossy())));
     let mut prev: Option<HWND> = None;
     loop {
-        let Ok(h) = (unsafe { FindWindowExW(None, prev, CLASS, PCWSTR::null()) }) else { break };
+        let Ok(h) = (unsafe { FindWindowExW(None, prev, class(), PCWSTR::null()) }) else { break };
         if h.0.is_null() {
             break;
         }
@@ -198,7 +202,7 @@ fn quit_running() {
 }
 
 fn simulate(pid: u32) {
-    if let Ok(h) = unsafe { FindWindowW(CLASS, PCWSTR::null()) } {
+    if let Ok(h) = unsafe { FindWindowW(class(), PCWSTR::null()) } {
         let mut v = pid;
         let cds = COPYDATASTRUCT { dwData: COPYDATA_PID, cbData: 4, lpData: &mut v as *mut u32 as *mut _ };
         unsafe { SendMessageW(h, WM_COPYDATA, Some(WPARAM(0)), Some(LPARAM(&cds as *const _ as isize))) };

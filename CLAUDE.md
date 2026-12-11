@@ -27,6 +27,12 @@ App em Rust (Tauri 2.13, WebView2) mais um processo de bandeja em Rust puro que 
   Um jogo a cada ~1,5 s em segundo plano, guardado em `art/<jogo>/ratings.json`, de novo só após 60 dias (14 se o
   site não conhecia); 429 para aquele site até o próximo início. Nome só conta se bater exato (sem símbolos e
   palavras de edição). Não roda em modo de teste; o teste ao vivo é `cargo test -p acervo -- --ignored live`.
+- Fechar ao jogar (`autoclose.rs`, ajuste `closeOnPlay`, ligado por padrão): depois do Jogar a janela olha o
+  `live.json` a cada 0,5 s até o vigia listar o jogo (e o mutex do vigia existir), avisa a página (`closing`, que salva
+  o que estava esperando e chama `close_app`; sem resposta em 3 s fecha mesmo assim), salva tamanho e ajustes e
+  encerra o processo, levando o WebView2 junto. Sem o jogo em 2 min (`ACERVO_LAUNCH_WAIT` encurta no teste) ou com o
+  lançamento falhando, a janela fica e a página mostra o motivo (`launch-timeout`). "A loja aceitou o pedido" não fecha
+  nada: o Steam aceita o link e depois pode ficar atualizando. O vigia não mudou.
 - `crates/app/src/island.rs`: o canal com a ilha (pipe `\\.\pipe\Acervo.Bar`), que vira a fileira de jogos recentes
   quando a pílula dela está em cima da barra do topo. Contrato em `docs/canal-da-ilha.md`; mudar o formato quebra o
   módulo `acervo` da ilha (`ilha/src/Ilha/Modulos/Acervo/`): mudar os dois juntos.
@@ -98,6 +104,17 @@ Testes nunca abrem jogo de verdade (isso é com o dono). Tudo roda com pasta de 
   de teste antes; o `--shots` tira a ordem por nota em grade e lista, `2-game-ratings` e `1-home-ratings`
   (`report.json`: `scoreOrder`, `listCells`, `gameRatings`, `homeFacts`).
 - `acervo.exe --plan <arquivo>`: escreve o comando do Jogar de cada jogo, sem abrir nada.
+- Fechar ao jogar: `acervo.exe --play-test <id> --out <pasta>` abre escondido (como o `--shots`) e aperta Jogar
+  naquele jogo pelo mesmo caminho do botão; ajustes são salvos e a janela fecha de verdade. Com `ACERVO_HOME` definido,
+  os nomes por sessão (mutex da janela e do vigia, classe da janela do vigia) ganham um sufixo da pasta
+  (`paths::instance_suffix`) e o WebView2 usa um perfil em `<ACERVO_HOME>\webview`: assim um vigia de teste
+  (`acervo-tray.exe` com o mesmo `ACERVO_HOME`) roda ao lado do instalado sem encostar nele, e
+  `acervo-tray.exe --simulate-foreground <pid>` fala com o de teste. Jogos à mão apontando para cópias do
+  `fakegame.exe` dentro da pasta de teste; lojas apontadas para uma pasta vazia. Conferir: ligado, a janela sai com
+  código 0 e grava `closed.json` logo depois do vigia ver o jogo, nenhum `msedgewebview2` daquela pasta sobra, o jogo
+  continua e a sessão fica no `acervo.db` de teste; desligado, `report.json` com `result: stayed`; exe inexistente,
+  `failed`; jogo que o vigia nunca vê, `timeout` (com `ACERVO_LAUNCH_WAIT` curto). Testado em 11/12/2026 (os quatro
+  casos, mais um cliente de ilha falso no pipe de teste: recebeu o fim do pipe quando o Acervo saiu).
 - `acervo.exe --shots <pasta>`: janela fora de todos os monitores, 3440 × 1440 físicos, fotos de Início, página do
   jogo, troca de fundo, biblioteca em cada filtro e Ajustes, na GPU integrada. Relatório em `report.json`.
 - `acervo.exe --bench <segundos> --out <pasta>`: mede o fps (só com a RTX livre, `nvidia-smi`).
@@ -106,9 +123,12 @@ Testes nunca abrem jogo de verdade (isso é com o dono). Tudo roda com pasta de 
 - `cargo run --release -p acervo_core --example fakegame -- <segundos>`: "jogo" falso para testar a contagem de horas.
 - Variáveis para apontar lojas falsas: `ACERVO_STEAM_DIR`, `ACERVO_EPIC_DIR`, `ACERVO_XBOX_ROOTS`, `ACERVO_CARTUCHO_DIR`.
 
-## Medido (09/12/2026, 139 jogos)
+## Medido (09/12/2026, 139 jogos; 11/12/2026 onde diz)
 
-- Biblioteca na tela: 0,75 a 1,6 s depois de abrir (a frio, com pasta isolada).
+- Biblioteca na tela: 0,75 a 1,6 s depois de abrir (a frio, com pasta isolada). Em 11/12/2026, 1.7.0 com 11 jogos
+  inventados e janela escondida: 0,37 a 0,83 s, mediana 0,48 s em 8 aberturas seguidas.
+- Aberto (11/12/2026, pasta de teste): ~275 MB privados no `acervo.exe` mais os 6 processos do WebView2, que somem
+  em menos de 0,25 s depois que ele fecha.
 - Checagem sem mudança: 2 a 5 ms; leitura completa: 139 a 308 ms.
 - Vigia parado: 0 ms de CPU em 60 s, 15 MB de memória (3 MB privados); jogo novo reconhecido em ~4 s.
 - Interface em 3440 × 1440 na RTX 5070: destaque do Início com 1% mais lento a 2000 fps; rolagem da biblioteca
@@ -116,5 +136,5 @@ Testes nunca abrem jogo de verdade (isso é com o dono). Tudo roda com pasta de 
 
 ## Versão
 
-`1.6.0`. A versão mora no `Cargo.toml` da raiz (`[workspace.package]`) e no `crates/app/tauri.conf.json`; os dois
+`1.7.0`. A versão mora no `Cargo.toml` da raiz (`[workspace.package]`) e no `crates/app/tauri.conf.json`; os dois
 andam juntos com o topo do `CHANGELOG.md`.

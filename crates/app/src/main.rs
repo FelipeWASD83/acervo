@@ -3,6 +3,7 @@
 //! follows them with Windows file notifications, and talks to the tray watcher through files in the data folder.
 
 mod art;
+mod autoclose;
 mod cli;
 mod commands;
 mod details;
@@ -36,7 +37,7 @@ fn main() {
             }
         }
     }
-    if !opts.is_test() && system::focus_running_instance() {
+    if !opts.hidden() && system::focus_running_instance() {
         return;
     }
     let _instance = system::hold_instance_mutex();
@@ -56,6 +57,7 @@ fn main() {
             commands::boot,
             commands::ready,
             commands::play,
+            commands::close_app,
             commands::set_favorite,
             commands::set_hidden,
             commands::create_collection,
@@ -95,12 +97,12 @@ fn main() {
             let st = state.clone();
             let s = st.settings.lock().unwrap().clone();
             build_window(app, &st, &s)?;
-            if !st.opts.is_test() {
+            if !st.opts.hidden() {
                 system::ensure_tray();
                 system::set_autostart(s.start_with_windows);
             }
             watch::start(handle.clone(), st.clone());
-            island::start(handle.clone(), st.opts.is_test());
+            island::start(handle.clone(), st.opts.hidden());
             usage::start(handle.clone(), st.clone());
             art::start_worker(handle.clone(), st.clone());
             if !st.opts.is_bench() {
@@ -120,13 +122,7 @@ fn main() {
                     island_changed(window);
                 }
                 WindowEvent::ScaleFactorChanged { .. } | WindowEvent::Focused(_) => island_changed(window),
-                WindowEvent::CloseRequested { .. } => {
-                    st.remember_window(window);
-                    let s = st.settings.lock().unwrap().clone();
-                    if !st.opts.is_test() {
-                        let _ = s.save();
-                    }
-                }
+                WindowEvent::CloseRequested { .. } => st.save_on_exit(window),
                 _ => {}
             }
         })
@@ -140,13 +136,13 @@ fn island_changed(window: &tauri::Window) {
 }
 
 fn build_window(app: &tauri::App, st: &AppState, s: &Settings) -> tauri::Result<()> {
-    let test = st.opts.is_test();
+    let test = st.opts.hidden();
     let (w, h) = if test { (st.opts.width as f64, st.opts.height as f64) } else { (s.width.max(1000.0), s.height.max(640.0)) };
     let mut args = String::from("--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection");
     if test {
         // hidden test window: keep painting while off every monitor, and take photos on the integrated GPU
         args.push_str(",CalculateNativeWinOcclusion --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --force-device-scale-factor=1");
-        if st.opts.shots.is_some() {
+        if st.opts.shots.is_some() || st.opts.play_test.is_some() {
             if let Some(luid) = system::integrated_gpu_luid() {
                 args.push_str(&format!(" --use-adapter-luid={luid}"));
             }
@@ -163,6 +159,11 @@ fn build_window(app: &tauri::App, st: &AppState, s: &Settings) -> tauri::Result<
         .min_inner_size(1000.0, 640.0)
         .background_color(tauri::window::Color(11, 12, 14, 255))
         .additional_browser_args(&args);
+    if std::env::var_os("ACERVO_HOME").is_some() {
+        // a run with its own data folder keeps its own WebView2 profile too: the installed Acervo, open at the same
+        // time with other browser switches, would otherwise refuse to share one
+        b = b.data_directory(paths::data_dir().join("webview"));
+    }
     if test {
         b = b.skip_taskbar(true).focused(false);
     } else {
