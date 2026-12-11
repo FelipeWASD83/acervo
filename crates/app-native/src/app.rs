@@ -273,6 +273,8 @@ pub struct App {
     pub field_geo: HashMap<Fid, (f32, f32, crate::gfx::T)>,
     pub caret_on: bool,
     pub dirty: Dirty,
+    /// the monitor the window was last seen on (to read its HDR state again only when it changes)
+    pub monitor: isize,
     pub images: Images,
     pub toasts: Vec<Toast>,
     pub scroll: Scroll,
@@ -304,7 +306,8 @@ pub fn spawn<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static, done:
 }
 
 impl App {
-    pub fn new(g: Gfx, hwnd: HWND, handle: AppHandle, root: ContainerVisual, images: Images) -> App {
+    /// `views` is the shelf, built by the loading thread while the window was created.
+    pub fn new(g: Gfx, hwnd: HWND, handle: AppHandle, root: ContainerVisual, images: Images, views: Vec<GameView>) -> App {
         let st = handle.state::<Arc<AppState>>().inner().clone();
         let island = handle.state::<Arc<Island>>().inner().clone();
         let settings = st.settings.lock().unwrap().clone();
@@ -313,8 +316,9 @@ impl App {
         let l_chrome = Layer::new(&g, &root);
         let l_overlay = Layer::new(&g, &root);
         let l_top = Layer::new(&g, &root);
+        let ui = crate::chrome::Ui::new(&g, &l_chrome.0, &l_top.0);
         let mut a = App {
-            ui: crate::chrome::Ui::new(&g, &l_chrome.0, &l_top.0),
+            ui,
             home: Default::default(),
             gp: Default::default(),
             lib: Default::default(),
@@ -363,6 +367,7 @@ impl App {
             field_geo: HashMap::new(),
             caret_on: true,
             dirty: Dirty::default(),
+            monitor: 0,
             images,
             toasts: Vec::new(),
             scroll: Scroll::default(),
@@ -383,13 +388,13 @@ impl App {
             settings,
         };
         a.fields.insert(Fid::Search, Field::new("", 200));
-        a.boot();
+        a.boot(views);
         a
     }
 
     /// The page's start(): data, the 1.1 filter migration, the library rows from the settings.
-    fn boot(&mut self) {
-        self.set_games(self.st.views());
+    fn boot(&mut self, views: Vec<GameView>) {
+        self.set_games(views);
         self.collections = self.st.collections();
         crate::i18n::set_language(&self.settings.language);
         let old = self.settings.filter.clone();
@@ -442,22 +447,14 @@ impl App {
     }
 
     pub fn recent_games(&self) -> Vec<&GameView> {
-        let mut v: Vec<&GameView> = self.games.iter().filter(|g| g.last_played.is_some_and(|t| t > 0) && !g.hidden).collect();
-        v.sort_by(|a, b| b.last_played.unwrap_or(0).cmp(&a.last_played.unwrap_or(0)));
-        v
+        recent(&self.games)
     }
 
     pub fn pick_featured(&self) -> Option<&GameView> {
         if let Some(g) = self.featured.as_deref().and_then(|id| self.game(id)) {
             return Some(g);
         }
-        if let Some(g) = Some(self.settings.featured.as_str()).filter(|s| !s.is_empty()).and_then(|id| self.game(id)) {
-            return Some(g);
-        }
-        if let Some(g) = self.recent_games().first() {
-            return Some(g);
-        }
-        self.games.iter().filter(|g| !g.hidden).min_by(|a, b| cmp_name(&a.sort_name, &b.sort_name))
+        featured_of(&self.games, &self.settings.featured)
     }
 
     /// The art colour of the game on screen; without one, the app's own white.
@@ -1261,6 +1258,21 @@ impl App {
         }
     }
 
+    /// The window moved to another monitor or a screen changed (HDR on or off): when the way Windows blends the
+    /// see-through layers changed, everything is painted again.
+    pub fn screen_changed(&mut self, force: bool) {
+        use win::Win32::Graphics::Gdi::{MonitorFromWindow, MONITOR_DEFAULTTONEAREST};
+        let mon = unsafe { MonitorFromWindow(self.hwnd, MONITOR_DEFAULTTONEAREST) };
+        if !force && mon.0 as isize == self.monitor {
+            return;
+        }
+        self.monitor = mon.0 as isize;
+        if crate::gfx::set_linear_blend(crate::gfx::monitor_hdr(mon)) && self.w > 0.0 {
+            self.dirty = Dirty { chrome: true, page: true, sheet: true, menu: true, toasts: true, usage: true };
+            self.render_view(false);
+        }
+    }
+
     /// Repaints what changed since the last time.
     pub fn render(&mut self) {
         let d = std::mem::take(&mut self.dirty);
@@ -1296,6 +1308,12 @@ impl App {
             return;
         }
         self.ready = true;
+        crate::startup::mark("ready");
+        if let Some(out) = self.st.opts.startup.clone() {
+            let marks: Vec<serde_json::Value> = crate::startup::marks().iter().map(|(n, ms)| serde_json::json!({ "step": n, "ms": (ms * 10.0).round() / 10.0 })).collect();
+            let _ = std::fs::write(out, serde_json::to_string_pretty(&marks).unwrap_or_default());
+            std::process::exit(0);
+        }
         if self.settings.maximized && !self.st.opts.hidden() {
             unsafe {
                 let _ = win::Win32::UI::WindowsAndMessaging::ShowWindow(self.hwnd, win::Win32::UI::WindowsAndMessaging::SW_SHOWMAXIMIZED);
@@ -1307,6 +1325,24 @@ impl App {
         }
         crate::win::animate(true);
     }
+}
+
+pub fn recent(games: &[GameView]) -> Vec<&GameView> {
+    let mut v: Vec<&GameView> = games.iter().filter(|g| g.last_played.is_some_and(|t| t > 0) && !g.hidden).collect();
+    v.sort_by(|a, b| b.last_played.unwrap_or(0).cmp(&a.last_played.unwrap_or(0)));
+    v
+}
+
+/// The game the Home shows when none was picked in this run: the one chosen in the settings, else the last played,
+/// else the first by name.
+pub fn featured_of<'a>(games: &'a [GameView], chosen: &str) -> Option<&'a GameView> {
+    if let Some(g) = Some(chosen).filter(|s| !s.is_empty()).and_then(|id| games.iter().find(|g| g.id == id)) {
+        return Some(g);
+    }
+    if let Some(g) = recent(games).first() {
+        return Some(g);
+    }
+    games.iter().filter(|g| !g.hidden).min_by(|a, b| cmp_name(&a.sort_name, &b.sort_name))
 }
 
 /// Names compare like the page's localeCompare: the language's own order ("Ação" before "Acesso" in Portuguese),

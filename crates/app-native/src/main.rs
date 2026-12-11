@@ -54,6 +54,7 @@ mod library;
 mod menu;
 mod settings;
 mod sheets;
+mod startup;
 mod testmode;
 mod widgets;
 mod win;
@@ -77,6 +78,7 @@ use windows_core::Interface;
 pub static EXIT_CODE: AtomicI32 = AtomicI32::new(0);
 
 fn main() {
+    startup::mark("main");
     let opts = cli::Opts::parse();
     paths::ensure_data_dir();
 
@@ -97,12 +99,7 @@ fn main() {
     }
     let _instance = system::hold_instance_mutex();
 
-    let state = Arc::new(AppState::load(opts.clone()));
-    let handle = tauri::Builder::default().manage(state.clone()).manage(Arc::new(island::Island::default())).build();
-    handle.set_sink(|name, v| crate::win::post(Box::new(move |a: &mut app::App| a.event(&name, v))));
-    handle.set_exit(|code| crate::win::effect(crate::win::Effect::Exit(code)));
-
-    let code = match run(handle, state) {
+    let code = match run(opts) {
         Ok(()) => EXIT_CODE.load(Ordering::SeqCst),
         Err(e) => {
             paths::log_line("app", &format!("native window: {e}"));
@@ -112,10 +109,39 @@ fn main() {
     std::process::exit(code);
 }
 
-fn run(handle: tauri::AppHandle, st: Arc<AppState>) -> windows_core::Result<()> {
-    let opts = st.opts.clone();
+/// What the loading thread hands over: the data, the shelf, and the Home's background already decoded at the size
+/// of the window (when it guessed the same picture and size the Home asks for; otherwise it is just not used).
+type Loaded = (AppState, Vec<state::GameView>, Option<(images::Key, gfx::Pix)>);
+
+/// Reads the data and the shelf, then decodes the Home's background, while the window and the drawing device are being
+/// created on the window thread (the client size in pixels comes through `size`).
+fn load(opts: cli::Opts, size: std::sync::mpsc::Receiver<(i32, i32)>) -> Loaded {
+    let st = AppState::load(opts);
+    startup::mark("state");
+    let settings = st.settings.lock().unwrap().clone();
+    i18n::set_language(&settings.language);
+    let views = st.views();
+    startup::mark("shelf");
+    let pic = (|| {
+        let (w, h) = size.recv().ok()?;
+        let g = app::featured_of(&views, &settings.featured)?;
+        let src = g.art.hero.clone().or_else(|| g.art.cover.clone())?;
+        let key = images::Key::new(&src, w as u32, h as u32, true, 0.3);
+        let px = images::art_file(&st, &src).and_then(|p| gfx::decode(&p, key.w, key.h, true, 0.3))?;
+        startup::mark("background");
+        Some((key, px))
+    })();
+    (st, views, pic)
+}
+
+fn run(opts: cli::Opts) -> windows_core::Result<()> {
     let hidden = opts.hidden();
-    let s = st.settings.lock().unwrap().clone();
+    let (size_tx, size_rx) = std::sync::mpsc::channel();
+    let loader = {
+        let opts = opts.clone();
+        std::thread::Builder::new().name("acervo-load".into()).spawn(move || load(opts, size_rx)).expect("loading thread")
+    };
+    let s = acervo_core::settings::Settings::load();
     // the composition runs on this thread's dispatcher queue
     let _queue: DispatcherQueueController = unsafe {
         CreateDispatcherQueueController(DispatcherQueueOptions {
@@ -138,7 +164,9 @@ fn run(handle: tauri::AppHandle, st: Arc<AppState>) -> windows_core::Result<()> 
         (work.left + (ww - w) / 2, work.top + (wh - h) / 2, w, h)
     };
     let hwnd = win::create(x, y, w, h, hidden)?;
-    handle.set_window(hwnd.0 as isize);
+    startup::mark("window");
+    let (cw, ch, sc) = client_size(hwnd);
+    let _ = size_tx.send((cw, ch));
 
     let comp = Compositor::new()?;
     let interop: ICompositorDesktopInterop = comp.cast()?;
@@ -146,13 +174,26 @@ fn run(handle: tauri::AppHandle, st: Arc<AppState>) -> windows_core::Result<()> 
     let root = comp.CreateContainerVisual()?;
     target.SetRoot(&root)?;
     let g = gfx::Gfx::new(comp)?;
-    let images = images::Images::new(st.clone(), |k, px| crate::win::post(Box::new(move |a: &mut app::App| a.image_arrived(k, px))));
-    let mut a = app::App::new(g, hwnd, handle.clone(), root, images);
+    startup::mark("gfx");
+    let (st, views, pic) = loader.join().map_err(|_| windows_core::Error::from(::win::Win32::Foundation::E_FAIL))?;
+    startup::mark("loaded");
+    let st = Arc::new(st);
+    let handle = tauri::Builder::default().manage(st.clone()).manage(Arc::new(island::Island::default())).build();
+    handle.set_sink(|name, v| crate::win::post(Box::new(move |a: &mut app::App| a.event(&name, v))));
+    handle.set_exit(|code| crate::win::effect(crate::win::Effect::Exit(code)));
+    handle.set_window(hwnd.0 as isize);
+    let mut images = images::Images::new(st.clone(), |k, px| crate::win::post(Box::new(move |a: &mut app::App| a.image_arrived(k, px))));
+    if let Some((key, px)) = pic {
+        images.arrived(key, Some(px));
+    }
+    let mut a = app::App::new(g, hwnd, handle.clone(), root, images, views);
     if hidden && (opts.is_test() || opts.play_test.is_some()) {
         a.test = Some(testmode::Test::default());
     }
-    let (cw, ch, sc) = client_size(hwnd);
+    startup::mark("app");
+    a.screen_changed(true);
     a.resize(cw, ch, sc);
+    startup::mark("first paint");
     win::APP.with(|c| *c.borrow_mut() = Some(a));
 
     // a run on a copy of the data (ACERVO_HOME) never touches the real tray watcher nor the start with Windows

@@ -9,6 +9,7 @@ use acervo_core::db::Meta;
 use acervo_core::model::{Game, Source};
 use acervo_core::{paths, settings, util};
 use serde::{Deserialize, Serialize};
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -86,17 +87,75 @@ pub fn game_dir(id: &str) -> PathBuf {
 
 /// First file in `dir` whose name (without extension) is `stem`.
 fn find_file(dir: &Path, stem: &str) -> Option<PathBuf> {
-    let rd = std::fs::read_dir(dir).ok()?;
-    rd.flatten().map(|e| e.path()).find(|p| p.is_file() && p.file_stem().is_some_and(|s| s.eq_ignore_ascii_case(stem)))
+    Listing::read(dir).find(stem)
+}
+
+/// The files of a game's art folder, read once. (The kind of each entry comes with the folder listing on Windows, so
+/// this is one read of the folder and no look at each file: resolving the four kinds of 130 games one file check at a
+/// time took ~100 ms of the app's opening.)
+struct Listing(Vec<PathBuf>);
+
+impl Listing {
+    fn read(dir: &Path) -> Listing {
+        let Ok(rd) = std::fs::read_dir(dir) else { return Listing(Vec::new()) };
+        let files: Vec<(PathBuf, Option<i64>)> = rd
+            .flatten()
+            .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+            .map(|e| (e.path(), e.metadata().ok().and_then(|m| millis(&m))))
+            .collect();
+        // inside a batch the listing already answers what each of these files is (Windows hands the dates with it)
+        MEMO.with(|c| {
+            if let Some(map) = c.borrow_mut().as_mut() {
+                for (p, t) in &files {
+                    map.insert(p.clone(), Some(t.unwrap_or(0)));
+                }
+            }
+        });
+        Listing(files.into_iter().map(|(p, _)| p).collect())
+    }
+
+    fn find(&self, stem: &str) -> Option<PathBuf> {
+        self.0.iter().find(|p| p.file_stem().is_some_and(|s| s.eq_ignore_ascii_case(stem))).cloned()
+    }
 }
 
 fn existing(p: &Option<String>) -> Option<PathBuf> {
-    p.as_ref().map(PathBuf::from).filter(|p| p.is_file())
+    p.as_ref().map(PathBuf::from).filter(|p| file_stamp(p).is_some())
+}
+
+thread_local! {
+    /// While a whole shelf is resolved (`batch`): each file looked at, with its modified time (None: not a file), so
+    /// the same file is never asked about twice.
+    static MEMO: RefCell<Option<HashMap<PathBuf, Option<i64>>>> = const { RefCell::new(None) };
+}
+
+fn millis(m: &std::fs::Metadata) -> Option<i64> {
+    Some(m.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis() as i64)
+}
+
+/// The modified time of a file, None when it is not a file.
+fn file_stamp(p: &Path) -> Option<i64> {
+    let look = || std::fs::metadata(p).ok().filter(|m| m.is_file()).map(|m| millis(&m).unwrap_or(0));
+    MEMO.with(|c| match c.borrow_mut().as_mut() {
+        Some(map) => *map.entry(p.to_path_buf()).or_insert_with(look),
+        None => look(),
+    })
+}
+
+/// Runs `f` (the art of many games at once) remembering what each file is, for this thread, until it returns.
+pub fn batch<T>(f: impl FnOnce() -> T) -> T {
+    MEMO.with(|c| *c.borrow_mut() = Some(HashMap::new()));
+    let r = f();
+    MEMO.with(|c| *c.borrow_mut() = None);
+    r
 }
 
 /// The file for one kind of art, in order of preference.
 pub fn resolve(g: &Game, m: &Meta, kind: &str) -> Option<PathBuf> {
-    let dir = game_dir(&g.id);
+    resolve_in(&Listing::read(&game_dir(&g.id)), g, m, kind)
+}
+
+fn resolve_in(dir: &Listing, g: &Game, m: &Meta, kind: &str) -> Option<PathBuf> {
     let local = match kind {
         "cover" => existing(&g.local_art.cover),
         "hero" => existing(&g.local_art.hero),
@@ -104,28 +163,28 @@ pub fn resolve(g: &Game, m: &Meta, kind: &str) -> Option<PathBuf> {
         "icon" => existing(&g.local_art.icon),
         _ => None,
     };
-    let chosen_bg = if kind == "hero" { m.background.as_ref().map(PathBuf::from).filter(|p| p.is_file()) } else { None };
+    let chosen_bg = if kind == "hero" { m.background.as_ref().map(PathBuf::from).filter(|p| file_stamp(p).is_some()) } else { None };
     // the person's own pictures win over everything but a background chosen later; a game added by hand gets the
     // icon of its own program before anything downloaded
     // with "always SteamGridDB" on for this kind, its picture comes before what the store keeps
-    let sgdb_first = if prefers(kind) { find_file(&dir, &format!("sgdb-{kind}")) } else { None };
+    let sgdb_first = if prefers(kind) { dir.find(&format!("sgdb-{kind}")) } else { None };
     chosen_bg
-        .or_else(|| find_file(&dir, &format!("own-{kind}")))
+        .or_else(|| dir.find(&format!("own-{kind}")))
         .or(sgdb_first)
         .or(local)
-        .or_else(|| if kind == "icon" { find_file(&dir, EXE_ICON) } else { None })
-        .or_else(|| find_file(&dir, &format!("sgdb-{kind}")))
-        .or_else(|| find_file(&dir, &format!("store-{kind}")))
+        .or_else(|| if kind == "icon" { dir.find(EXE_ICON) } else { None })
+        .or_else(|| dir.find(&format!("sgdb-{kind}")))
+        .or_else(|| dir.find(&format!("store-{kind}")))
         .or_else(|| match kind {
             // the cartucho keeps one square cover; it stands in for the icon and, without anything else, the cover
             "cover" | "icon" => existing(&g.local_art.square),
-            "hero" => find_file(&dir, "own-cover").or_else(|| existing(&g.local_art.cover)).or_else(|| find_file(&dir, "sgdb-cover")).or_else(|| find_file(&dir, "store-cover")),
+            "hero" => dir.find("own-cover").or_else(|| existing(&g.local_art.cover)).or_else(|| dir.find("sgdb-cover")).or_else(|| dir.find("store-cover")),
             _ => None,
         })
 }
 
 fn stamp(p: &Path) -> i64 {
-    util::mtime(p).unwrap_or(0)
+    file_stamp(p).unwrap_or(0)
 }
 
 fn url(id: &str, kind: &str, p: &Path) -> String {
@@ -154,8 +213,9 @@ impl ArtStore {
     pub fn view(&self, g: &Game, m: &Meta) -> (ArtView, Option<String>) {
         let mut v = ArtView::default();
         let mut hero_or_cover = None;
+        let dir = Listing::read(&game_dir(&g.id));
         for kind in KINDS {
-            if let Some(p) = resolve(g, m, kind) {
+            if let Some(p) = resolve_in(&dir, g, m, kind) {
                 let u = Some(url(&g.id, kind, &p));
                 match kind {
                     "cover" => v.cover = u,

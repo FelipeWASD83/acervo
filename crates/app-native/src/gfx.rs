@@ -5,6 +5,7 @@
 //! physical pixels, so text and pictures stay sharp.
 
 use std::cell::{Cell, RefCell};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::collections::HashMap;
 
 use win::Foundation::Size;
@@ -286,47 +287,25 @@ pub fn decode(path: &std::path::Path, w: u32, h: u32, cover: bool, fy: f32) -> O
     Some(fit(img, w, h, cover, fy))
 }
 
-/// Resizes to exactly w x h. A big step down goes first through a box average to twice the size (integer work, no
-/// buffer bigger than the result), then the fine filter: the fine filter alone keeps a float copy as wide as the
-/// source, which for a 4K background is tens of megabytes for an instant.
-fn shrink(img: image::DynamicImage, w: u32, h: u32) -> image::RgbaImage {
-    let (iw, ih) = (img.width(), img.height());
-    if iw > w * 3 && ih > h * 3 {
-        let mid = image::imageops::thumbnail(&img, w * 2, h * 2);
-        drop(img);
-        image::imageops::resize(&mid, w, h, image::imageops::FilterType::Triangle)
-    } else {
-        img.resize_exact(w, h, image::imageops::FilterType::Triangle).to_rgba8()
-    }
-}
-
+/// Fits the picture into `w` x `h`. The pixels are premultiplied and put in BGRA order on the source (smaller than the
+/// result in the common case of a background stretched to the window), then resized with a bilinear filter by
+/// fast_image_resize (SIMD, fixed point, no float copy of the source). The `image` crate's resize did the same in
+/// ~85 ms for a background at 3440 x 1440, most of the time the window took to show its first screen.
 pub fn fit(img: image::DynamicImage, w: u32, h: u32, cover: bool, fy: f32) -> Pix {
+    use fast_image_resize::{images::Image, pixels::PixelType, FilterType, ResizeAlg, ResizeOptions, Resizer};
     let (iw, ih) = (img.width().max(1), img.height().max(1));
-    let w = w.max(1);
-    let h = h.max(1);
-    let rgba = if cover {
+    let (w, h) = (w.max(1), h.max(1));
+    let (crop, tw, th) = if cover {
         let s = (w as f32 / iw as f32).max(h as f32 / ih as f32);
         let (sw, sh) = (((w as f32) / s).round().clamp(1.0, iw as f32) as u32, ((h as f32) / s).round().clamp(1.0, ih as f32) as u32);
         let x0 = (iw - sw) / 2;
         let y0 = (((ih - sh) as f32) * fy).round() as u32;
-        let sub = image::imageops::crop_imm(&img, x0, y0, sw, sh);
-        if sw > w * 3 && sh > h * 3 {
-            // box average straight from the cropped view: no copy of the crop, no float buffer as wide as the source
-            let mid = image::imageops::thumbnail(&*sub, w * 2, h * 2);
-            drop(img);
-            image::imageops::resize(&mid, w, h, image::imageops::FilterType::Triangle)
-        } else {
-            let c = sub.to_image();
-            drop(img);
-            image::imageops::resize(&c, w, h, image::imageops::FilterType::Triangle)
-        }
+        ((x0, y0, sw, sh), w, h)
     } else {
         let s = (w as f32 / iw as f32).min(h as f32 / ih as f32);
-        let (tw, th) = (((iw as f32) * s).round().max(1.0) as u32, ((ih as f32) * s).round().max(1.0) as u32);
-        shrink(img, tw, th)
+        ((0, 0, iw, ih), ((iw as f32) * s).round().max(1.0) as u32, ((ih as f32) * s).round().max(1.0) as u32)
     };
-    let (w, h) = (rgba.width(), rgba.height());
-    let mut v = rgba.into_raw();
+    let mut v = img.into_rgba8().into_raw();
     for px in v.chunks_exact_mut(4) {
         let a = px[3] as u32;
         let (r, g, b) = (px[0] as u32, px[1] as u32, px[2] as u32);
@@ -334,7 +313,18 @@ pub fn fit(img: image::DynamicImage, w: u32, h: u32, cover: bool, fy: f32) -> Pi
         px[1] = ((g * a + 127) / 255) as u8;
         px[2] = ((r * a + 127) / 255) as u8;
     }
-    Pix { w, h, bgra: v }
+    if crop == (0, 0, iw, ih) && (tw, th) == (iw, ih) {
+        return Pix { w: tw, h: th, bgra: v };
+    }
+    let opts = ResizeOptions::new()
+        .resize_alg(ResizeAlg::Convolution(FilterType::Bilinear))
+        .use_alpha(false)
+        .crop(crop.0 as f64, crop.1 as f64, crop.2 as f64, crop.3 as f64);
+    let mut dst = Image::new(tw, th, PixelType::U8x4);
+    match Image::from_vec_u8(iw, ih, v, PixelType::U8x4) {
+        Ok(src) if Resizer::new().resize(&src, &mut dst, &opts).is_ok() => Pix { w: tw, h: th, bgra: dst.into_vec() },
+        _ => Pix { w: tw, h: th, bgra: vec![0; tw as usize * th as usize * 4] },
+    }
 }
 
 // ---------------------------------------------------------------- the device
@@ -796,6 +786,11 @@ impl P<'_> {
     }
 
     /// The same, in a colour (the primary pill's glow in the art colour).
+    ///
+    /// On an HDR screen Windows turns every window into linear light before laying the visuals over each other, so a
+    /// see-through layer blends in linear light and not in sRGB as it was drawn (and as the browser did it): a coloured
+    /// glow over the dark page comes out several times stronger, washed and blown out. There the glow's alpha is
+    /// raised to 2.2 pixel by pixel first, which over a dark background gives back the sRGB blend.
     pub fn soft_shadow_color(&self, r: R, rad: f32, blur: f32, dy: f32, c: C) {
         unsafe {
             let Ok(list) = self.dc.CreateCommandList() else { return };
@@ -815,7 +810,17 @@ impl P<'_> {
             let col = [c.0, c.1, c.2, c.3];
             let bytes: Vec<u8> = col.iter().flat_map(|v| v.to_ne_bytes()).collect();
             let _ = fx.SetValue(D2D1_SHADOW_PROP_COLOR.0 as u32, D2D1_PROPERTY_TYPE_VECTOR4, &bytes);
-            if let Ok(img) = fx.cast::<ID2D1Image>() {
+            let coloured = c.0 + c.1 + c.2 > 0.0;
+            let out = if coloured && linear_blend() {
+                let Ok(gt) = self.dc.CreateEffect(&CLSID_D2D1GammaTransfer) else { return };
+                let Ok(shadow) = fx.cast::<ID2D1Image>() else { return };
+                gt.SetInput(0, &shadow, true);
+                let _ = gt.SetValue(D2D1_GAMMATRANSFER_PROP_ALPHA_EXPONENT.0 as u32, D2D1_PROPERTY_TYPE_FLOAT, &2.2f32.to_ne_bytes());
+                gt
+            } else {
+                fx
+            };
+            if let Ok(img) = out.cast::<ID2D1Image>() {
                 self.dc.DrawImage(&img, Some(&Vector2::new(0.0, dy)), None, D2D1_INTERPOLATION_MODE_LINEAR, D2D1_COMPOSITE_MODE_SOURCE_OVER);
             }
         }
@@ -1107,4 +1112,43 @@ pub fn capture(hwnd: HWND, d3d: &ID3D11Device, path: &std::path::Path, pump: &dy
         let _ = (PCWSTR::null(),);
         Ok(())
     }
+}
+
+/// Whether the window is on a screen where Windows blends the visuals in linear light (HDR on).
+static LINEAR_BLEND: AtomicBool = AtomicBool::new(false);
+
+pub fn linear_blend() -> bool {
+    LINEAR_BLEND.load(Ordering::Relaxed)
+}
+
+/// Sets it; true when it changed (then what was painted with the old value has to be painted again).
+pub fn set_linear_blend(on: bool) -> bool {
+    LINEAR_BLEND.swap(on, Ordering::Relaxed) != on
+}
+
+/// Whether HDR is on for this monitor: the output's colour space is BT.2020 with the PQ curve. Read from DXGI
+/// (a factory and its outputs, no device), a few milliseconds.
+pub fn monitor_hdr(mon: win::Win32::Graphics::Gdi::HMONITOR) -> bool {
+    if std::env::var("ACERVO_LINEAR_BLEND").is_ok_and(|v| v == "1") {
+        return true; // tests: the HDR path without an HDR screen
+    }
+    unsafe {
+        let Ok(f) = CreateDXGIFactory1::<IDXGIFactory1>() else { return false };
+        let mut i = 0;
+        while let Ok(a) = f.EnumAdapters1(i) {
+            let mut j = 0;
+            while let Ok(o) = a.EnumOutputs(j) {
+                if let Ok(o6) = o.cast::<IDXGIOutput6>() {
+                    if let Ok(d) = o6.GetDesc1() {
+                        if d.Monitor == mon {
+                            return d.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
+                        }
+                    }
+                }
+                j += 1;
+            }
+            i += 1;
+        }
+    }
+    false
 }

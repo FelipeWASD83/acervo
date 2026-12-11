@@ -189,16 +189,18 @@ impl AppState {
         let live = self.live.lock().unwrap().clone();
         let now = util::now_secs();
         let snap = self.snap.read().unwrap();
-        snap.games
-            .iter()
-            .map(|g| {
-                let m = meta.get(&g.id).cloned().unwrap_or_default();
-                let running = live.running.contains_key(&g.id);
-                let st = hours::stats(g, by_game.get(g.id.as_str()).map(|v| v.as_slice()).unwrap_or(&[]), running, now);
-                let f = fps.get(&g.id).and_then(|l| fps_view(l));
-                self.view_of(g, &m, running, st, colls.get(&g.id).cloned().unwrap_or_default(), f)
-            })
-            .collect()
+        crate::art::batch(|| {
+            snap.games
+                .iter()
+                .map(|g| {
+                    let m = meta.get(&g.id).cloned().unwrap_or_default();
+                    let running = live.running.contains_key(&g.id);
+                    let st = hours::stats(g, by_game.get(g.id.as_str()).map(|v| v.as_slice()).unwrap_or(&[]), running, now);
+                    let f = fps.get(&g.id).and_then(|l| fps_view(l));
+                    self.view_of(g, &m, running, st, colls.get(&g.id).cloned().unwrap_or_default(), f)
+                })
+                .collect()
+        })
     }
 
     pub fn view(&self, id: &str) -> Option<GameView> {

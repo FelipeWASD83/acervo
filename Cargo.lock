@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "acervo"
-version = "2.2.0"
+version = "2.2.1"
 dependencies = [
  "acervo_core",
  "image",
@@ -26,12 +26,13 @@ dependencies = [
 
 [[package]]
 name = "acervo-native"
-version = "2.2.0"
+version = "2.2.1"
 dependencies = [
  "acervo-tauri-dialog-shim",
  "acervo-tauri-shim",
  "acervo_core",
  "embed-resource",
+ "fast_image_resize",
  "image",
  "notify",
  "serde",
@@ -50,7 +51,7 @@ dependencies = [
 
 [[package]]
 name = "acervo-tauri-dialog-shim"
-version = "2.2.0"
+version = "2.2.1"
 dependencies = [
  "acervo-tauri-shim",
  "windows 0.62.2",
@@ -58,7 +59,7 @@ dependencies = [
 
 [[package]]
 name = "acervo-tauri-shim"
-version = "2.2.0"
+version = "2.2.1"
 dependencies = [
  "acervo-tauri-shim-macros",
  "http",
@@ -69,11 +70,11 @@ dependencies = [
 
 [[package]]
 name = "acervo-tauri-shim-macros"
-version = "2.2.0"
+version = "2.2.1"
 
 [[package]]
 name = "acervo-tray"
-version = "2.2.0"
+version = "2.2.1"
 dependencies = [
  "acervo_core",
  "embed-resource",
@@ -83,7 +84,7 @@ dependencies = [
 
 [[package]]
 name = "acervo_core"
-version = "2.2.0"
+version = "2.2.1"
 dependencies = [
  "base64 0.22.1",
  "dirs 6.0.0",
@@ -950,6 +951,18 @@ name = "fallible-streaming-iterator"
 version = "0.1.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7360491ce676a36bf9bb3c56c1aa791658183a54d2744120f27285738d90465a"
+
+[[package]]
+name = "fast_image_resize"
+version = "6.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f056f6b866ac980e0ebf973c6579170fa03285cb79d448435bd4d8fa2a74b511"
+dependencies = [
+ "cfg-if",
+ "document-features",
+ "num-traits",
+ "thiserror 2.0.21",
+]
 
 [[package]]
 name = "fastrand"

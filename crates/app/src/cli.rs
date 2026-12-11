@@ -8,6 +8,7 @@
 //! --update               downloads and checks the newest release without opening the window
 //! --play-test <id>       hidden window that presses Play on that game like the button does, for the test of
 //!                        "close Acervo when a game starts" (report and photos in --out)
+//! --startup <file>       (native window) hidden window that writes how long each step of the opening took, then exits
 
 use std::path::PathBuf;
 
@@ -21,6 +22,7 @@ pub struct Opts {
     pub height: u32,
     pub update_now: bool,
     pub play_test: Option<String>,
+    pub startup: Option<PathBuf>,
 }
 
 impl Opts {
@@ -35,6 +37,7 @@ impl Opts {
                 "--out" => o.out = it.next().map(PathBuf::from),
                 "--update" => o.update_now = true,
                 "--play-test" => o.play_test = it.next(),
+                "--startup" => o.startup = it.next().map(PathBuf::from),
                 "--size" => {
                     if let Some((w, h)) = it.next().as_deref().and_then(|v| v.split_once('x')).and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?))) {
                         o.width = w;
@@ -54,7 +57,7 @@ impl Opts {
     /// Window off every monitor, never focused: the photo and bench runs, and the Play test (which otherwise runs like
     /// the normal app: settings are saved and the window closes for real).
     pub fn hidden(&self) -> bool {
-        self.is_test() || self.play_test.is_some()
+        self.is_test() || self.play_test.is_some() || self.startup.is_some()
     }
 
     pub fn is_bench(&self) -> bool {

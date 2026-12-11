@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.2.1 (11/12/2026)
+
+**Corrigido**
+- O brilho colorido em volta do botão Jogar saía estourado e esquisito em monitor com HDR ligado. Com HDR, o Windows mistura as partes transparentes da janela de outro jeito e o brilho ficava umas três vezes mais forte do que devia. Agora o Acervo percebe quando a janela está numa tela com HDR (e quando você liga, desliga ou muda a janela de monitor) e acerta o brilho para ficar igual ao de uma tela comum.
+
+**Mudou**
+- O Acervo abre bem mais rápido: a primeira tela fica pronta em uns 85 ms, contra 270 a 600 ms antes. Ele lê a pasta de arte de cada jogo uma vez só (antes relia a mesma pasta várias vezes), redimensiona o fundo do destaque umas cinco vezes mais rápido e carrega os dados e o fundo ao mesmo tempo em que cria a janela.
+
 ## 2.2.0 (11/12/2026)
 
 **Novo**

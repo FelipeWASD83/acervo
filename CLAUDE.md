@@ -89,6 +89,14 @@ exe: o `build.rs` da nativa gera o bloco de versão a partir do `Cargo.toml`.
   duas versões: os testes das duas têm de passar.
 - Mesmos dados e formato da 1.x (`ACERVO_HOME` ou `~/.acervo`).
 - Com `ACERVO_HOME` definido, não liga o vigia nem mexe no início com o Windows.
+- Abertura (2.2.1): uma thread lê os dados, monta a estante e decodifica o fundo do destaque no tamanho da janela
+  enquanto a janela, o compositor e o Direct2D são criados (`main.rs`, `load`); o fundo pronto entra no cache das
+  imagens com a mesma chave que o Início pede, então a primeira tela já sai com ele. A arte de cada jogo é resolvida
+  lendo a pasta dele uma vez só (`art.rs`, `Listing`, e `art::batch` guarda o que cada arquivo é durante a estante
+  inteira), e o redimensionamento das imagens é o `fast_image_resize` (bilinear, SIMD; o do crate `image` levava 85 ms
+  para um fundo a 3440 × 1440). `--startup <arquivo>` abre escondido, grava o tempo de cada passo contado desde a
+  criação do processo e sai. Medido em 11/12/2026 (133 jogos, pasta de teste, 3440 × 1440): primeira tela em 83 a
+  86 ms, contra 270 a 315 ms antes (e 430 a 600 ms com o disco frio).
 - Testes: `--shots` (as mesmas fotos da 1.x, mais cliques e teclas de verdade na janela escondida, `clicks` no
   relatório), `--bench` (Início, biblioteca e `wheel`: dentes da roda postados de verdade a cada 60 ms, com
   `pauseTicks`, os quadros em que a página fica parada no meio da rolagem), `--play-test`, `--plan`, `--update`.
@@ -110,6 +118,12 @@ exe: o `build.rs` da nativa gera o bloco de versão a partir do `Cargo.toml`.
   - Repintar uma janela (sheet) durante o deslize de entrada para a animação de posição antes: senão ela termina na
     posição do conteúdo antigo. A foto da janela escondida pode sair com um quadro de antes de uma mudança de menos de
     um segundo; o teste espera antes de fotografar.
+  - **HDR:** numa tela com HDR ligado o Windows mistura as camadas da composição em luz linear, não em sRGB como o
+    Direct2D (e o navegador da 1.x) desenha. Sombra preta quase não muda, mas brilho colorido semitransparente sobre
+    fundo escuro fica umas 3 vezes mais forte (foi o brilho estourado do Jogar). `gfx::monitor_hdr` lê o espaço de cor
+    da saída pelo DXGI (BT.2020 com PQ = HDR) no início, ao trocar de monitor e no `WM_DISPLAYCHANGE`; com HDR, o
+    `soft_shadow_color` eleva o alfa do brilho a 2,2, o que sobre fundo escuro devolve a mistura em sRGB.
+    `ACERVO_LINEAR_BLEND=1` força esse caminho no teste.
   - Ao sair, o app e o alvo da janela são soltos antes e a fila do despachante nunca (soltar ela com o compositor vivo
     termina o processo com 0xC000000D).
 
@@ -211,6 +225,6 @@ A nativa tem os números dela na seção Interface nativa.
 
 ## Versão
 
-`2.2.0`. A versão mora no `Cargo.toml` da raiz (`[workspace.package]`, que vai para os metadados do exe pelo
+`2.2.1`. A versão mora no `Cargo.toml` da raiz (`[workspace.package]`, que vai para os metadados do exe pelo
 `build.rs` da nativa) e no `crates/app/tauri.conf.json` (a janela antiga); os dois andam juntos com o topo do
 `CHANGELOG.md`.

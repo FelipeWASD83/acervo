@@ -251,8 +251,15 @@ pub extern "system" fn wndproc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
                 crate::usage::VISIBLE.store(!IsIconic(h).as_bool() && IsWindowVisible(h).as_bool(), Ordering::Relaxed);
                 LRESULT(0)
             }
+            WM_DISPLAYCHANGE => {
+                with_app(|a| a.screen_changed(true));
+                DefWindowProcW(h, m, wp, lp)
+            }
             WM_MOVE | WM_SHOWWINDOW | WM_ACTIVATE => {
-                with_app(|a| a.window_changed());
+                with_app(|a| {
+                    a.window_changed();
+                    a.screen_changed(false);
+                });
                 if m == WM_ACTIVATE && (wp.0 & 0xffff) == 0 {
                     with_app(|a| a.close_menu());
                 }
