@@ -18,6 +18,10 @@ pub struct SetPage {
     pub upd_newer: bool,
     pub upd_busy: bool,
     pub key_err: Option<String>,
+    /// whether Windows lets the watcher measure frame rates (None until checked)
+    pub fps: Option<acervo_core::fps::Access>,
+    pub fps_busy: bool,
+    pub fps_err: Option<String>,
     pub height: f32,
 }
 
@@ -37,6 +41,16 @@ impl App {
             let mut f = crate::app::Field::new("", 128);
             f.password = true;
             self.fields.insert(Fid::Key, f);
+        }
+        if self.setp.fps.is_none() && !self.setp.fps_busy {
+            self.setp.fps_busy = true;
+            spawn(acervo_core::fps::access, |a, acc| {
+                a.setp.fps_busy = false;
+                a.setp.fps = Some(acc);
+                if a.view == crate::app::View::Settings {
+                    a.paint_settings();
+                }
+            });
         }
         self.paint_settings();
     }
@@ -131,6 +145,45 @@ impl App {
             y += rowh + 16.0;
         }
         y += 24.0 - 16.0;
+        // ---- frame rate of the games
+        group_top(&mut ops, y);
+        y += 1.0 + 24.0;
+        heading(&mut ops, y, t("set.fps"));
+        y += 18.0 + 16.0;
+        {
+            use acervo_core::fps::Access;
+            let access = self.setp.fps;
+            let grant_l = t("set.fps.grant");
+            let show_btn = access == Some(Access::Needed);
+            let gw = if show_btn { Pill::new(&grant_l, None, Kind::Ghost).small().w(g) } else { 0.0 };
+            let lh = label(&mut ops, y, t("set.fps.label"), t("set.fps.sub"), gw);
+            let rowh = lh.max(if show_btn { 34.0 } else { 0.0 });
+            if show_btn {
+                let gr = R::new(w - gw, y + (rowh - 34.0) / 2.0, gw, 34.0);
+                let gon = hov.as_ref() == Some(&A::FpsGrant);
+                let busy = self.setp.fps_busy;
+                ops.push(Box::new(move |p| {
+                    let mut pl = Pill::new(&grant_l, None, Kind::Ghost).small();
+                    pl.disabled = busy;
+                    widgets::pill(p, gr, &pl, gon, pal::DESTAQUE, pal::NO_DESTAQUE)
+                }));
+                if !busy {
+                    hits.push(Hit { r: gr.moved(x0, y0), a: A::FpsGrant });
+                }
+            }
+            y += rowh + 12.0;
+            let (ftext, fcol) = match (&self.setp.fps_err, access) {
+                (Some(e), _) => (tv("error", &[("e", e)]), pal::ERRO),
+                (None, Some(Access::Ready)) => (t("set.fps.ready"), pal::SUCESSO),
+                (None, Some(Access::SignOut)) => (t("set.fps.signout"), pal::TEXTO_2),
+                (None, Some(Access::Needed)) => (t("set.fps.needed"), pal::TEXTO_3),
+                (None, None) => (t("set.fps.checking"), pal::TEXTO_3),
+            };
+            let fh = g.measure(&ftext, &status_t, w).1;
+            let st = status_t.clone().color(fcol);
+            ops.push(Box::new(move |p| p.text(&ftext, &st, R::new(0.0, y, w, fh + 4.0))));
+            y += fh + 24.0;
+        }
         // ---- art (SteamGridDB key)
         group_top(&mut ops, y);
         y += 1.0 + 24.0;
@@ -477,6 +530,25 @@ impl App {
             A::OpenData => {
                 std::thread::spawn(|| {
                     let _ = crate::commands::open_data_folder();
+                });
+            }
+            A::FpsGrant => {
+                // a test run never asks Windows for anything
+                if std::env::var_os("ACERVO_HOME").is_some() {
+                    return;
+                }
+                self.setp.fps_busy = true;
+                self.setp.fps_err = None;
+                self.paint_settings();
+                spawn(acervo_core::fps::grant, |a, r| {
+                    a.setp.fps_busy = false;
+                    match r {
+                        Ok(acc) => a.setp.fps = Some(acc),
+                        Err(e) => a.setp.fps_err = Some(e),
+                    }
+                    if a.view == crate::app::View::Settings {
+                        a.paint_settings();
+                    }
                 });
             }
             _ => {}

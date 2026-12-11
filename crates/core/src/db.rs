@@ -77,7 +77,17 @@ impl Db {
                 collection_id INTEGER NOT NULL,
                 game_id TEXT NOT NULL,
                 PRIMARY KEY(collection_id, game_id)
-            );",
+            );
+            CREATE TABLE IF NOT EXISTS fps(
+                session INTEGER PRIMARY KEY,
+                game_id TEXT NOT NULL,
+                avg REAL NOT NULL,
+                low1 REAL NOT NULL,
+                frames INTEGER NOT NULL,
+                secs REAL NOT NULL,
+                at INTEGER NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS fps_game ON fps(game_id);",
         )?;
         // 1.2.0 added "hidden"; the app and the tray watcher may both get here first
         let has_hidden = conn.prepare("SELECT 1 FROM pragma_table_info('meta') WHERE name = 'hidden'")?.exists([])?;
@@ -128,6 +138,31 @@ impl Db {
             })
         })?;
         rows.collect()
+    }
+
+    /// The frame rate measured in one session so far (the watcher rewrites it every minute and at the end).
+    pub fn set_fps(&self, session: i64, game_id: &str, f: &crate::fps::FpsSummary, at: i64) -> rusqlite::Result<()> {
+        self.conn.execute(
+            "INSERT INTO fps(session, game_id, avg, low1, frames, secs, at) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             ON CONFLICT(session) DO UPDATE SET avg = ?3, low1 = ?4, frames = ?5, secs = ?6, at = ?7",
+            params![session, game_id, f.avg, f.low1, f.frames as i64, f.secs, at],
+        )?;
+        Ok(())
+    }
+
+    /// Every measured session per game, oldest first: (when it was last written, what it got).
+    pub fn fps_all(&self) -> rusqlite::Result<HashMap<String, Vec<(i64, crate::fps::FpsSummary)>>> {
+        let mut st = self.conn.prepare("SELECT game_id, avg, low1, frames, secs, at FROM fps ORDER BY at")?;
+        let rows = st.query_map([], |r| {
+            let f = crate::fps::FpsSummary { avg: r.get(1)?, low1: r.get(2)?, frames: r.get::<_, i64>(3)?.max(0) as u64, secs: r.get(4)? };
+            Ok((r.get::<_, String>(0)?, r.get::<_, i64>(5)?, f))
+        })?;
+        let mut m: HashMap<String, Vec<(i64, crate::fps::FpsSummary)>> = HashMap::new();
+        for row in rows {
+            let (g, at, f) = row?;
+            m.entry(g).or_default().push((at, f));
+        }
+        Ok(m)
     }
 
     pub fn meta_all(&self) -> rusqlite::Result<HashMap<String, Meta>> {
@@ -314,6 +349,20 @@ mod tests {
         let cs = db.collections().unwrap();
         assert_eq!((cs.len(), cs[0].name.as_str()), (1, "Aventura"));
         assert!(db.meta("epic:a").unwrap().hidden);
+    }
+
+    #[test]
+    fn fps_per_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Db::open_at(&dir.path().join("a.db")).unwrap();
+        let f = crate::fps::FpsSummary { avg: 100.0, low1: 70.0, frames: 6000, secs: 60.0 };
+        db.set_fps(1, "steam:1", &f, 10).unwrap();
+        db.set_fps(1, "steam:1", &crate::fps::FpsSummary { secs: 120.0, frames: 12000, ..f }, 20).unwrap();
+        db.set_fps(2, "steam:1", &f, 30).unwrap();
+        let all = db.fps_all().unwrap();
+        let mine = &all["steam:1"];
+        assert_eq!(mine.len(), 2);
+        assert_eq!(mine[0], (20, crate::fps::FpsSummary { secs: 120.0, frames: 12000, ..f }));
     }
 
     #[test]

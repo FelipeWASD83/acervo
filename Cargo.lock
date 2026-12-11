@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "acervo"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "acervo_core",
  "image",
@@ -26,7 +26,7 @@ dependencies = [
 
 [[package]]
 name = "acervo-native"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "acervo-tauri-dialog-shim",
  "acervo-tauri-shim",
@@ -50,7 +50,7 @@ dependencies = [
 
 [[package]]
 name = "acervo-tauri-dialog-shim"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "acervo-tauri-shim",
  "windows 0.62.2",
@@ -58,7 +58,7 @@ dependencies = [
 
 [[package]]
 name = "acervo-tauri-shim"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "acervo-tauri-shim-macros",
  "http",
@@ -69,11 +69,11 @@ dependencies = [
 
 [[package]]
 name = "acervo-tauri-shim-macros"
-version = "2.1.0"
+version = "2.2.0"
 
 [[package]]
 name = "acervo-tray"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "acervo_core",
  "embed-resource",
@@ -83,7 +83,7 @@ dependencies = [
 
 [[package]]
 name = "acervo_core"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "base64 0.22.1",
  "dirs 6.0.0",

@@ -18,6 +18,18 @@ bandeja em Rust puro que conta as horas. Repositório
   `http://art.localhost/<id>/<tipo>`), atualizador (`update.rs`), modo de teste escondido (`testmode.rs`, `cli.rs`).
 - `crates/tray` (`acervo-tray.exe`): vigia na bandeja. `SetWinEventHook` de janela em primeiro plano + espera no
   processo; sem varredura periódica.
+- Fps dos jogos (2.2.0): `crates/tray/src/fps.rs` abre uma sessão de rastreio do Windows (ETW, tempo real, nome
+  `Acervo FPS<sufixo>`) só enquanto há jogo aberto e conta os eventos de Present dos processos do jogo: DXGI (evento 42)
+  e o kernel gráfico (palavra-chave Present: 184, 168, 252, 166, 215, 171), cada tipo à parte, e vale o tipo que contou
+  mais quadros. Nada entra no jogo e nada roda no kernel (é consumidor em modo usuário, como o PresentMon). Os tempos
+  vão para um histograma de 0,05 ms (`crates/core/src/fps.rs`: média e 1% mais lento pelo percentil 99 do tempo de
+  quadro; intervalo acima de 250 ms é pausa e fica fora); o vigia grava na tabela `fps` (uma linha por sessão) a cada
+  minuto e no fim. A página do jogo mostra a média ponderada pelo tempo das sessões de 10 s ou mais, o 1% mais lento
+  e a última sessão. **O Windows só deixa abrir a sessão para administrador ou membro de "Usuários de log de
+  desempenho"** (S-1-5-32-559): sem isso o `StartTrace` dá acesso negado, o vigia anota no log uma vez e segue só com
+  as horas. Ajustes, "Fps dos jogos": `fps::access()` lê o token (e os grupos salvos, para o "saia e entre na conta") e
+  o Permitir roda `net localgroup` como administrador pelo `ShellExecuteEx` "runas" (o Windows pergunta; num teste com
+  `ACERVO_HOME` o botão não faz nada). Pesquisa em `docs/pesquisa-medir-fps.md`.
 - Artes próprias (qualquer jogo, pelo botão Artes; no jogo à mão, pelo Editar): `art.rs` copia a imagem escolhida para `art/<id>/own-<tipo>.<ext>`, que vem
   antes de tudo no `resolve` (só um fundo escolhido depois em Trocar fundo passa na frente; salvar um fundo próprio
   limpa essa escolha). A página nunca manda caminho: o diálogo de arquivo devolve um token (`AppState::picked`), e a
@@ -174,6 +186,14 @@ Testes nunca abrem jogo de verdade (isso é com o dono). Os comandos abaixo vale
 - `acervo.exe --update` com `ACERVO_UPDATE_FEED=<json local>` e `ACERVO_DOWNLOAD_DIR`: baixa e confere sem janela.
 - `cargo run --release -p acervo_core --example scan`: leitura das lojas com tempos.
 - `cargo run --release -p acervo_core --example fakegame -- <segundos>`: "jogo" falso para testar a contagem de horas.
+  Com `--present <fps>` ele desenha numa janela que nunca aparece, pelo Direct3D 11 no WARP (sem placa de vídeo), e
+  gera Present de verdade; com `--etl <arquivo>` grava os próprios eventos de DXGI numa sessão privada dentro do
+  processo (o Windows deixa sem administrador). `acervo-tray.exe --fps-file <arquivo.etl> <pid> <saida.json>` conta
+  esse arquivo pelo mesmo código da sessão ao vivo. Testado em 11/12/2026: 90 fps pedidos, 8100 quadros, média 90,0 e
+  1% mais lento 89,5; outro pid, nada. O vigia de teste ao vivo (pasta isolada, jogo à mão apontando para o
+  `fakegame`) sem o grupo: acesso negado anotado, horas contadas, nenhuma linha de fps. O `--shots` põe duas sessões
+  inventadas na tabela `fps` da pasta de teste e tira `2-game-fps` (`gameFps` no relatório) e o estado da permissão
+  (`fpsAccess`).
 - Variáveis para apontar lojas falsas: `ACERVO_STEAM_DIR`, `ACERVO_EPIC_DIR`, `ACERVO_XBOX_ROOTS`, `ACERVO_CARTUCHO_DIR`.
 
 ## Medido na janela 1.x (WebView2) (09/12/2026, 139 jogos; 11/12/2026 onde diz)
@@ -191,6 +211,6 @@ A nativa tem os números dela na seção Interface nativa.
 
 ## Versão
 
-`2.1.0`. A versão mora no `Cargo.toml` da raiz (`[workspace.package]`, que vai para os metadados do exe pelo
+`2.2.0`. A versão mora no `Cargo.toml` da raiz (`[workspace.package]`, que vai para os metadados do exe pelo
 `build.rs` da nativa) e no `crates/app/tauri.conf.json` (a janela antiga); os dois andam juntos com o topo do
 `CHANGELOG.md`.

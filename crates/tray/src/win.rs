@@ -38,6 +38,8 @@ const MENU_QUIT: usize = 11;
 struct Active {
     session: i64,
     pids: HashSet<u32>,
+    /// every process of the session, also the ones that already ended (their frames still count)
+    seen: Vec<u32>,
     since: i64,
 }
 
@@ -77,6 +79,15 @@ pub fn main() {
         quit_running();
         return;
     }
+    if let Some(i) = args.iter().position(|a| a == "--fps-file") {
+        // test: --fps-file <trace.etl> <pid> <out.json>
+        let pid = args.get(i + 2).and_then(|p| p.parse::<u32>().ok()).unwrap_or(0);
+        let got = args.get(i + 1).and_then(|f| crate::fps::from_file(f, pid));
+        if let Some(out) = args.get(i + 3) {
+            let _ = std::fs::write(out, serde_json::json!({ "pid": pid, "fps": got }).to_string());
+        }
+        return;
+    }
     if let Some(i) = args.iter().position(|a| a == "--simulate-foreground") {
         if let Some(pid) = args.get(i + 1).and_then(|p| p.parse::<u32>().ok()) {
             simulate(pid);
@@ -91,6 +102,7 @@ pub fn main() {
     }
     paths::ensure_data_dir();
     log("watcher started");
+    crate::fps::cleanup();
 
     let settings = Settings::load();
     let portuguese = match settings.language.as_str() {
@@ -168,6 +180,7 @@ pub fn main() {
     unsafe {
         let _ = UnhookWinEvent(hook);
     }
+    crate::fps::shutdown();
     log("watcher stopped");
 }
 
@@ -325,13 +338,15 @@ fn handle(pid: u32, may_refresh: bool) {
         s.pid_game.insert(pid, game_id.clone());
         if let Some(a) = s.active.get_mut(&game_id) {
             a.pids.insert(pid);
+            a.seen.push(pid);
             return;
         }
         let baseline = s.games.iter().find(|g| g.id == game_id).and_then(|g| g.steam_appid).map(steam_minutes_now);
         let session = s.db.as_ref().and_then(|db| db.start_session(&game_id, now, baseline, &path).ok()).unwrap_or(-1);
-        s.active.insert(game_id.clone(), Active { session, pids: [pid].into_iter().collect(), since: now });
+        s.active.insert(game_id.clone(), Active { session, pids: [pid].into_iter().collect(), seen: vec![pid], since: now });
         log(&format!("session {session} started: {game_id} ({path})"));
     });
+    crate::fps::watch(pid, log);
     write_live();
     update_tip();
 
@@ -370,10 +385,16 @@ fn pid_exited(pid: u32) {
         };
         if done {
             if let Some(a) = s.active.remove(&game) {
+                let fps = crate::fps::summary(&a.seen);
                 if let Some(db) = &s.db {
                     let _ = db.close(a.session, now);
+                    if let Some(f) = &fps {
+                        let _ = db.set_fps(a.session, &game, f, now);
+                    }
                 }
-                log(&format!("session {} ended: {game}, {} min", a.session, (now - a.since) / 60));
+                crate::fps::forget(&a.seen);
+                let fps = fps.map(|f| format!(", {:.0} fps ({:.0} 1% low, {:.0} s)", f.avg, f.low1, f.secs)).unwrap_or_default();
+                log(&format!("session {} ended: {game}, {} min{fps}", a.session, (now - a.since) / 60));
             }
         }
     });
@@ -531,8 +552,11 @@ fn on_minute() {
     let now = util::now_secs();
     with(|s| {
         if let Some(db) = &s.db {
-            for a in s.active.values() {
+            for (game, a) in &s.active {
                 let _ = db.touch(a.session, now);
+                if let Some(f) = crate::fps::summary(&a.seen) {
+                    let _ = db.set_fps(a.session, game, &f, now);
+                }
             }
             if s.last_backup_check.elapsed().as_secs() >= 3600 {
                 s.last_backup_check = Instant::now();
@@ -549,8 +573,11 @@ fn shutdown(hwnd: HWND) {
     let now = util::now_secs();
     with(|s| {
         if let Some(db) = &s.db {
-            for a in s.active.values() {
+            for (game, a) in &s.active {
                 let _ = db.close(a.session, now);
+                if let Some(f) = crate::fps::summary(&a.seen) {
+                    let _ = db.set_fps(a.session, game, &f, now);
+                }
             }
         }
         s.active.clear();

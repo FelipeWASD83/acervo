@@ -241,6 +241,13 @@ impl App {
             Path(String),
         }
         let mut rows: Vec<(String, Dd)> = vec![(t("time.played"), Dd::Text(fmt::played(game.minutes))), (t("last.played"), Dd::Text(fmt::when(game.last_played)))];
+        if let Some(f) = &game.fps {
+            let mut parts = vec![(format!("{:.0} fps", f.avg), t("fps.avg")), (format!("{:.0} fps", f.low1), t("fps.low"))];
+            if f.sessions > 1 {
+                parts.push((format!("{:.0} fps", f.last), t("fps.last")));
+            }
+            rows.push((t("fps"), Dd::Beat(parts)));
+        }
         if let Some(b) = game.size_bytes.filter(|b| *b > 0) {
             rows.push((t("size"), Dd::Text(fmt::size(Some(b)))));
         }

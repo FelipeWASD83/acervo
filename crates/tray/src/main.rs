@@ -4,10 +4,13 @@
 //! minute while a game is open.
 //!
 //! Switches: `--quit` closes a running watcher; `--simulate-foreground <pid>` hands a process to the running watcher
-//! as if its window had come to the front (used by the tests).
+//! as if its window had come to the front (used by the tests); `--fps-file <trace.etl> <pid> <out.json>` counts one
+//! process's frames from a trace file, through the same code as the live session (tests).
 
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 
+#[cfg(windows)]
+mod fps;
 #[cfg(windows)]
 mod win;
 

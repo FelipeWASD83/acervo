@@ -208,6 +208,30 @@ fn shots(run: &mut Run) {
         sleep(1500);
         run.shot("3-game-backgrounds");
         ui(|a| a.close_sheet());
+        // frame rate: two invented sessions in the test data folder's database (the watcher writes them for real)
+        if std::env::var_os("ACERVO_HOME").is_some() {
+            let i4 = id.clone();
+            let fps = ui(move |a| {
+                let now = acervo_core::util::now_secs();
+                let put = |sid: i64, avg: f64, low1: f64, secs: f64, at: i64| {
+                    let f = acervo_core::fps::FpsSummary { avg, low1, frames: (avg * secs) as u64, secs };
+                    let id = i4.clone();
+                    a.st.with_db(move |d| d.set_fps(sid, &id, &f, at))
+                };
+                let r = put(-1, 141.6, 97.2, 3600.0, now - 86_400).and_then(|_| put(-2, 158.3, 112.8, 1800.0, now));
+                a.set_games(a.st.views());
+                a.render_game();
+                r.map(|_| a.game(&i4).and_then(|g| serde_json::to_value(&g.fps).ok())).map_err(|e| e.to_string())
+            });
+            match fps {
+                Ok(v) => {
+                    run.report.insert("gameFps".into(), v.unwrap_or(Value::Null));
+                    sleep(1200);
+                    run.shot("2-game-fps");
+                }
+                Err(e) => run.errors.push(json!(format!("fps: {e}"))),
+            }
+        }
     }
     lib_shot(run, "all", |_| {});
     let covers = ui(|a| a.lib_cover_stats());
@@ -338,7 +362,10 @@ fn shots(run: &mut Run) {
         Err(e) => run.errors.push(json!(format!("collection: {e}"))),
     }
     ui(|a| a.show(View::Settings, false));
+    sleep(600);
     run.shot("5-settings");
+    let acc = ui(|a| serde_json::to_value(a.setp.fps).unwrap_or(Value::Null));
+    run.report.insert("fpsAccess".into(), acc);
     // the "Outros" game page shows the executable chooser
     if let Some(id) = ui(|a| a.games.iter().find(|g| g.source == "other").map(|g| g.id.clone())) {
         ui(move |a| {

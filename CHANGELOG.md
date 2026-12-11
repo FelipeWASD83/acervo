@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.2.0 (11/12/2026)
+
+**Novo**
+- O Acervo mede o fps dos jogos: enquanto você joga, o vigia da bandeja conta os quadros que o jogo entrega ao Windows, e a página de cada jogo mostra o fps médio, o do 1% mais lento e o da última sessão. Nada entra no jogo (o mesmo caminho do PresentMon e do FrameView), então não mexe com anticheat. Sessões de menos de 10 segundos não contam, e telas de carregamento e o jogo parado em segundo plano ficam fora da conta.
+- Nos Ajustes, "Fps dos jogos" diz se a medição está ligada. O Windows só deixa medir com permissão: o botão Permitir põe a sua conta no grupo Usuários de log de desempenho (o Windows pede confirmação) e, depois de sair e entrar de novo na conta, a medição começa sozinha. Sem a permissão, as horas continuam contando como antes.
+
 ## 2.1.0 (11/12/2026)
 
 **Novo**

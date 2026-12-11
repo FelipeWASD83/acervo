@@ -5,6 +5,7 @@ pub mod appinfo;
 pub mod cartucho;
 pub mod db;
 pub mod epic;
+pub mod fps;
 pub mod hours;
 pub mod launch;
 pub mod library;

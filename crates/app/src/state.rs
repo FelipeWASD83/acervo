@@ -65,6 +65,8 @@ pub struct GameView {
     /// hours to beat, in minutes
     pub beat: Option<crate::ratings::Beat>,
     pub running: bool,
+    /// frame rate the watcher measured over the sessions
+    pub fps: Option<FpsView>,
     pub exe_guessed: bool,
     pub exe: Option<String>,
     pub art: ArtView,
@@ -72,7 +74,28 @@ pub struct GameView {
     pub sort_name: String,
 }
 
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct FpsView {
+    pub avg: f64,
+    pub low1: f64,
+    /// sessions that count (long enough)
+    pub sessions: usize,
+    /// the last of them
+    pub last: f64,
+}
+
+fn fps_view(list: &[(i64, acervo_core::fps::FpsSummary)]) -> Option<FpsView> {
+    let all: Vec<acervo_core::fps::FpsSummary> = list.iter().map(|(_, f)| *f).filter(|f| f.secs >= acervo_core::fps::MIN_SECS).collect();
+    let c = acervo_core::fps::combine(&all)?;
+    Some(FpsView { avg: c.avg, low1: c.low1, sessions: all.len(), last: all.last()?.avg })
+}
+
 impl AppState {
+    fn fps_all(&self) -> HashMap<String, Vec<(i64, acervo_core::fps::FpsSummary)>> {
+        self.db.lock().unwrap().as_ref().and_then(|d| d.fps_all().ok()).unwrap_or_default()
+    }
+
     pub fn load(opts: Opts) -> AppState {
         let snap = library::load().unwrap_or_default();
         let settings = Settings::load();
@@ -161,6 +184,7 @@ impl AppState {
             by_game.entry(s.game_id.as_str()).or_default().push(s);
         }
         let meta = self.meta_all();
+        let fps = self.fps_all();
         let colls = self.memberships();
         let live = self.live.lock().unwrap().clone();
         let now = util::now_secs();
@@ -171,7 +195,8 @@ impl AppState {
                 let m = meta.get(&g.id).cloned().unwrap_or_default();
                 let running = live.running.contains_key(&g.id);
                 let st = hours::stats(g, by_game.get(g.id.as_str()).map(|v| v.as_slice()).unwrap_or(&[]), running, now);
-                self.view_of(g, &m, running, st, colls.get(&g.id).cloned().unwrap_or_default())
+                let f = fps.get(&g.id).and_then(|l| fps_view(l));
+                self.view_of(g, &m, running, st, colls.get(&g.id).cloned().unwrap_or_default(), f)
             })
             .collect()
     }
@@ -183,10 +208,11 @@ impl AppState {
         let running = self.live.lock().unwrap().running.contains_key(id);
         let st = hours::stats(&g, &mine, running, util::now_secs());
         let colls = self.memberships().remove(id).unwrap_or_default();
-        Some(self.view_of(&g, &self.meta(id), running, st, colls))
+        let f = self.fps_all().get(id).and_then(|l| fps_view(l));
+        Some(self.view_of(&g, &self.meta(id), running, st, colls, f))
     }
 
-    fn view_of(&self, g: &Game, m: &Meta, running: bool, st: hours::PlayStats, collections: Vec<i64>) -> GameView {
+    fn view_of(&self, g: &Game, m: &Meta, running: bool, st: hours::PlayStats, collections: Vec<i64>, fps: Option<FpsView>) -> GameView {
         let (art, color) = self.art.view(g, m);
         GameView {
             id: g.id.clone(),
@@ -204,6 +230,7 @@ impl AppState {
             score: self.ratings.read().unwrap().get(&g.id).and_then(|r| r.score),
             beat: self.ratings.read().unwrap().get(&g.id).and_then(|r| r.beat),
             running,
+            fps,
             exe_guessed: g.exe_guessed,
             exe: m.exe.clone(),
             art,

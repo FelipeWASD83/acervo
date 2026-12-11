@@ -67,6 +67,7 @@ pub enum A {
     /// a kind of art in "always use SteamGridDB"
     Prefer(&'static str),
     KeySave,
+    FpsGrant,
     KeyRemove,
     FolderRemove(String),
     FolderAdd,
@@ -1105,7 +1106,7 @@ impl App {
                 self.render_library();
             }
             A::MenuItem(i) => self.menu_click(i),
-            A::Lang(_) | A::Switch(_) | A::Prefer(_) | A::KeySave | A::KeyRemove | A::FolderRemove(_) | A::FolderAdd | A::UpdateCheck | A::UpdateInstall | A::OpenData => self.settings_click(a),
+            A::Lang(_) | A::Switch(_) | A::Prefer(_) | A::KeySave | A::KeyRemove | A::FolderRemove(_) | A::FolderAdd | A::UpdateCheck | A::UpdateInstall | A::OpenData | A::FpsGrant => self.settings_click(a),
             A::Scrim if self.sheet.as_ref().is_some_and(|s| matches!(s.body, crate::sheets::Body::Sgdb(_))) => self.sgdb_back(),
             A::SheetClose | A::Scrim | A::SheetCancel => self.close_sheet(),
             A::BgPick(_) | A::BgDefault | A::BgOwn | A::ManualPickExe | A::ArtSlot(_) | A::ArtRemove(_) | A::ArtSgdb(_) | A::SgdbPick(_) | A::SgdbMore | A::SgdbNotThis | A::SgdbSearchGo | A::SgdbGame(_) | A::SgdbBack | A::ManualSave | A::ManualRemove | A::Confirm | A::CollSave => self.sheet_click(a),
