@@ -417,6 +417,14 @@ pub fn save_settings(app: AppHandle, st: St<'_>, patch: Value) -> Result<Setting
     if before.other_enabled != after.other_enabled || before.other_folders != after.other_folders {
         watch::rewatch();
     }
+    if before.sgdb_prefer != after.sgdb_prefer {
+        // the order of the pictures changes now; what SteamGridDB still has to send comes from the worker, game by game
+        art::set_prefer(&after.sgdb_prefer);
+        st.art.forget_sgdb_tries();
+        let ids: Vec<String> = st.snap.read().unwrap().games.iter().map(|g| g.id.clone()).collect();
+        st.art.enqueue(ids);
+        let _ = app.emit("games", st.views());
+    }
     if before.language != after.language {
         let pt = details::is_pt(&after.language);
         let games = st.snap.read().unwrap().games.clone();
@@ -778,4 +786,126 @@ fn test_picture(kind: &str) -> image::RgbaImage {
             }
         }
     })
+}
+
+// ---------------------------------------------------------------- choosing art on SteamGridDB
+
+/// Id of the art address of the SteamGridDB picker's thumbnails: http://art.localhost/_sgdb/opt/<n>.
+pub const SGDB_PICK: &str = "_sgdb";
+/// Pictures per page of the picker.
+const SGDB_PAGE: u32 = 24;
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct SgdbGameView {
+    pub id: u64,
+    pub name: String,
+    pub year: Option<i32>,
+}
+
+impl From<art::SgdbGame> for SgdbGameView {
+    fn from((id, name, year): art::SgdbGame) -> Self {
+        SgdbGameView { id, name, year }
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SgdbOptView {
+    pub index: usize,
+    pub thumb: String,
+    pub width: u32,
+    pub height: u32,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SgdbArt {
+    pub has_key: bool,
+    pub game: Option<SgdbGameView>,
+    pub options: Vec<SgdbOptView>,
+    /// how many pictures of this kind the game has in all
+    pub total: u64,
+}
+
+/// One page of SteamGridDB pictures of a kind, for a game (`id`) or, for a game still being added, by its name.
+/// `game` is a SteamGridDB game the person picked in the search: for a game in the library it becomes its match.
+/// Thumbnails are downloaded here (six at a time) and served by position; page 0 starts the list again.
+#[tauri::command(async)]
+pub fn sgdb_art(st: St<'_>, id: Option<String>, name: String, kind: String, game: Option<u64>, page: u32) -> Result<SgdbArt, String> {
+    if !art::KINDS.contains(&kind.as_str()) {
+        return Err("unknown kind".into());
+    }
+    let Some(key) = settings::sgdb_key() else { return Ok(SgdbArt { has_key: false, game: None, options: vec![], total: 0 }) };
+    let g = id.as_deref().and_then(|i| st.game(i));
+    let sid = match game {
+        Some(sid) => {
+            if let Some(g) = &g {
+                let keep = st.meta(&g.id).background.map(PathBuf::from);
+                st.art.set_sgdb_id(&g.id, sid, keep.as_deref());
+            }
+            Some(sid)
+        }
+        None => match &g {
+            Some(g) => st.art.sgdb_id(g, &key),
+            None => art::sgdb_search(&key, &name).into_iter().next().map(|x| x.0),
+        },
+    };
+    let Some(sid) = sid else { return Ok(SgdbArt { has_key: true, game: None, options: vec![], total: 0 }) };
+    let info = art::sgdb_game(&key, sid).map(SgdbGameView::from);
+    let (list, total) = art::sgdb_page(&key, sid, &kind, page, SGDB_PAGE).ok_or("SteamGridDB did not answer")?;
+    let dir = paths::art_dir().join(SGDB_PICK).join(sid.to_string());
+    let mut thumbs: Vec<Option<PathBuf>> = Vec::with_capacity(list.len());
+    for chunk in list.chunks(6) {
+        let got: Vec<Option<PathBuf>> = std::thread::scope(|s| {
+            let hs: Vec<_> = chunk
+                .iter()
+                .map(|im| {
+                    let dir = &dir;
+                    let kind = &kind;
+                    s.spawn(move || {
+                        let stem = format!("{kind}-{}-t", im.id);
+                        files_with_prefix(dir, &format!("{stem}.")).into_iter().next().or_else(|| art::download(&im.thumb, dir, &stem))
+                    })
+                })
+                .collect();
+            hs.into_iter().map(|h| h.join().ok().flatten()).collect()
+        });
+        thumbs.extend(got);
+    }
+    let mut opts = if page == 0 { Vec::new() } else { st.art.options(SGDB_PICK) };
+    let mut views = Vec::new();
+    for (im, t) in list.iter().zip(thumbs) {
+        let Some(t) = t else { continue };
+        let index = opts.len();
+        views.push(SgdbOptView {
+            index,
+            thumb: format!("http://art.localhost/{SGDB_PICK}/opt/{index}?v={}", util::mtime(&t).unwrap_or(0)),
+            width: im.width,
+            height: im.height,
+        });
+        opts.push(BgOption { key: format!("{kind}:{sid}:{}", im.id), thumb: t, full: BgSource::Remote(im.url.clone()) });
+    }
+    st.art.set_options(SGDB_PICK, opts);
+    Ok(SgdbArt { has_key: true, game: info, options: views, total })
+}
+
+/// Downloads the full picture of a picker position and hands it back like a picked file (saved with the sheet).
+#[tauri::command(async)]
+pub fn sgdb_pick(st: St<'_>, index: usize) -> Result<Picked, String> {
+    let o = st.art.options(SGDB_PICK).get(index).cloned().ok_or("option not found")?;
+    let mut parts = o.key.splitn(3, ':');
+    let (Some(kind), Some(sid), Some(img)) = (parts.next(), parts.next(), parts.next()) else { return Err("option not found".into()) };
+    let BgSource::Remote(url) = &o.full else { return Err("option not found".into()) };
+    let dir = paths::art_dir().join(SGDB_PICK).join(sid);
+    let stem = format!("{kind}-{img}");
+    let file = files_with_prefix(&dir, &format!("{stem}.")).into_iter().next().or_else(|| art::download(url, &dir, &stem)).ok_or("download failed")?;
+    remember_pick(&st, kind, file)
+}
+
+/// SteamGridDB's own search, for "not this game?".
+#[tauri::command(async)]
+pub fn sgdb_search(term: String) -> Result<Vec<SgdbGameView>, String> {
+    let key = settings::sgdb_key().ok_or("no key")?;
+    Ok(art::sgdb_search(&key, &term).into_iter().map(SgdbGameView::from).collect())
 }

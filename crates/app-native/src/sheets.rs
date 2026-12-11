@@ -35,9 +35,35 @@ pub struct Form {
     pub base: HashMap<String, Option<String>>,
 }
 
+/// A SteamGridDB game: id, name, year.
+pub type SgdbGame = (u64, String, Option<i32>);
+
+/// The SteamGridDB picker of one kind of art, opened from the art sheet (which it keeps, to go back to).
+pub struct Pick {
+    pub form: Form,
+    pub kind: &'static str,
+    pub has_key: bool,
+    pub game: Option<SgdbGame>,
+    /// (position, thumbnail address)
+    pub opts: Vec<(usize, String)>,
+    pub total: u64,
+    pub page: u32,
+    pub loading: bool,
+    pub err: Option<String>,
+    /// the position being downloaded after a click
+    pub getting: Option<usize>,
+    /// "not this game?" open, and what the search found (None while it runs or before it)
+    pub search_open: bool,
+    pub searching: bool,
+    pub results: Option<Vec<SgdbGame>>,
+    /// so an answer that arrives after a newer request is dropped
+    pub seq: u64,
+}
+
 pub enum Body {
     Bg { id: String, data: Option<Result<BgData, String>> },
     Form(Form),
+    Sgdb(Box<Pick>),
     Coll { coll: Option<(i64, String)>, game: Option<String> },
     DelColl(i64, String),
     DelManual(String),
@@ -60,7 +86,7 @@ const PAD: f32 = 24.0;
 impl Body {
     fn width(&self, vw: f32, lado: f32) -> f32 {
         let max: f32 = match self {
-            Body::Bg { .. } => 1100.0,
+            Body::Bg { .. } | Body::Sgdb(_) => 1100.0,
             Body::Form(_) => 960.0,
             _ => 560.0,
         };
@@ -93,6 +119,24 @@ fn manual_error(e: &str) -> String {
         "not a picture" => t("manual.notimg"),
         _ => tv("error", &[("e", e)]),
     }
+}
+
+/// The checkerboard behind logos and icons (transparent pictures).
+fn checker(p: &P, tile: R) {
+    p.clip(tile);
+    let mut cy = tile.y;
+    let mut row = 0;
+    while cy < tile.bottom() {
+        let mut cx = tile.x + if row % 2 == 0 { 0.0 } else { 8.0 };
+        p.fill(R::new(tile.x, cy, tile.w, 8.0), C::hex(0x121417));
+        while cx < tile.right() {
+            p.fill(R::new(cx, cy, 8.0, 8.0), C::hex(0x1a1c21));
+            cx += 16.0;
+        }
+        cy += 8.0;
+        row += 1;
+    }
+    p.unclip();
 }
 
 /// A pill button placed by the painter, with its hit.
@@ -275,6 +319,7 @@ impl App {
                 Some(i) => tv("manual.title.edit", &[("name", &self.game(i).map(|g| g.name.clone()).unwrap_or_else(|| self.fields.get(&Fid::ManualName).map(|f| f.text.clone()).unwrap_or_default()))]),
                 None => t("manual.title.add"),
             },
+            Body::Sgdb(pk) => tv("sgdb.title", &[("kind", &t(&format!("art.{}", pk.kind)))]),
             Body::Coll { coll: Some((_, n)), .. } => tv("coll.rename.title", &[("name", n)]),
             Body::Coll { .. } => t("coll.new"),
             Body::DelColl(..) => t("coll.delete"),
@@ -296,6 +341,12 @@ impl App {
                 }
             }
             head_right = iw - x + 16.0;
+        }
+        if let Body::Sgdb(_) = &s.body {
+            let l = t("sgdb.back");
+            let bw = Pill::new(&l, Some(Icon::Back), Kind::Ghost).small().w(g);
+            btns.push(Btn { r: R::new(iw - bw, 0.0, bw, 34.0), label: l, icon: Some(Icon::Back), kind: Kind::Ghost, a: A::SgdbBack });
+            head_right = bw + 16.0;
         }
         let tw = iw - head_right;
         let th = g.measure(&title, &h2().wrap(26.0), tw).1.max(34.0);
@@ -457,21 +508,7 @@ impl App {
                     ops.push(Box::new(move |p| {
                         p.rrect(tile, 10.0, pal::FUNDO);
                         if contain && (has || is_base) {
-                            // checkerboard behind logos and icons
-                            p.clip(tile);
-                            let mut cy = tile.y;
-                            let mut row = 0;
-                            while cy < tile.bottom() {
-                                let mut cx = tile.x + if row % 2 == 0 { 0.0 } else { 8.0 };
-                                p.fill(R::new(tile.x, cy, tile.w, 8.0), C::hex(0x121417));
-                                while cx < tile.right() {
-                                    p.fill(R::new(cx, cy, 8.0, 8.0), C::hex(0x1a1c21));
-                                    cx += 16.0;
-                                }
-                                cy += 8.0;
-                                row += 1;
-                            }
-                            p.unclip();
+                            checker(p, tile);
                         }
                         if let Some(px) = &px {
                             let op = if has { 1.0 } else if on { 0.22 } else { 0.38 };
@@ -512,6 +549,21 @@ impl App {
                     let st = T::new(12.0, 400.0, pal::TEXTO_4).wrap(18.0);
                     let sh = g.measure(&sub, &st, tw).1;
                     let mut ch = 19.5 + 2.0 + sh;
+                    {
+                        let sl = t("art.sgdb");
+                        let sa = A::ArtSgdb(k);
+                        let son = hov.as_ref() == Some(&sa);
+                        let lt = T::new(12.0, 400.0, pal::TEXTO_3);
+                        let sw = g.text_w(&sl, &lt).ceil().min(tw);
+                        let sr = R::new(x, cap_y + ch + 2.0, sw, 18.0);
+                        ops.push(Box::new(move |p| {
+                            let c = if son { pal::TEXTO } else { pal::TEXTO_3 };
+                            p.text(&sl, &T::new(12.0, 400.0, c), sr);
+                            p.fill(R::new(sr.x, sr.y + 16.0, sw, 1.0), c);
+                        }));
+                        hits.push(Hit { r: sr, a: sa });
+                        ch += 2.0 + 18.0;
+                    }
                     let rm = has.then(|| t("art.remove"));
                     if let Some(rm) = &rm {
                         let ra = A::ArtRemove(k);
@@ -553,6 +605,171 @@ impl App {
                     btns.push(Btn { r: R::new(0.0, y, rw, 34.0), label: l, icon: None, kind: Kind::Warn, a: A::ManualRemove });
                 }
                 y += 34.0;
+            }
+            Body::Sgdb(pk) => {
+                let st = status_t.clone();
+                let line = |ops: &mut Vec<Box<dyn Fn(&P)>>, y: &mut f32, text: String, color: C| {
+                    let tt = T::new(13.0, 400.0, color).wrap(19.5);
+                    let h = g.measure(&text, &tt, iw).1.max(19.5);
+                    let yy = *y;
+                    ops.push(Box::new(move |p| p.text(&text, &tt, R::new(0.0, yy, iw, h + 4.0))));
+                    *y += h;
+                };
+                if !pk.has_key {
+                    line(&mut ops, &mut y, t("sgdb.nokey"), pal::TEXTO_3);
+                } else {
+                    // which game the pictures come from, and "not this game?"
+                    if let Some((_, name, year)) = &pk.game {
+                        let label = match year {
+                            Some(yr) => tv("sgdb.game", &[("name", &format!("{name} ({yr})"))]),
+                            None => tv("sgdb.game", &[("name", name)]),
+                        };
+                        let lt = T::new(13.0, 500.0, pal::TEXTO_2);
+                        let lw = g.text_w(&label, &lt).ceil().min(iw * 0.7);
+                        {
+                            let label = label.clone();
+                            let yy = y;
+                            ops.push(Box::new(move |p| p.text_tail(&label, &lt, R::new(0.0, yy, lw, 19.5))));
+                        }
+                        if !pk.search_open {
+                            let nl = t("sgdb.notthis");
+                            let nt = T::new(13.0, 400.0, pal::TEXTO_3);
+                            let nw = g.text_w(&nl, &nt).ceil();
+                            let nr = R::new(lw + 16.0, y, nw, 19.5);
+                            let non = hov.as_ref() == Some(&A::SgdbNotThis);
+                            ops.push(Box::new(move |p| {
+                                let c = if non { pal::TEXTO } else { pal::TEXTO_3 };
+                                p.text(&nl, &T::new(13.0, 400.0, c), nr);
+                                p.fill(R::new(nr.x, nr.y + 17.0, nw, 1.0), c);
+                            }));
+                            hits.push(Hit { r: nr, a: A::SgdbNotThis });
+                        }
+                        y += 19.5 + 16.0;
+                    } else if !pk.loading {
+                        line(&mut ops, &mut y, t("sgdb.nogame"), pal::TEXTO_3);
+                        y += 12.0;
+                    }
+                    // the search
+                    if pk.search_open || (pk.game.is_none() && !pk.loading) {
+                        let bl = t("sgdb.search");
+                        let bw = Pill::new(&bl, Some(Icon::Search), Kind::Ghost).small().w(g);
+                        let fw = (iw - 8.0 - bw).min(520.0);
+                        let fr = R::new(0.0, y, fw, 40.0);
+                        let field = self.fields.get(&Fid::SgdbSearch).cloned().unwrap_or_default();
+                        let ph = t("sgdb.search.placeholder");
+                        let focused = self.focus == Some(Fid::SgdbSearch);
+                        let caret = self.caret_on;
+                        ops.push(Box::new(move |p| {
+                            p.rrect(fr, 20.0, pal::SUPERFICIE_2);
+                            p.stroke(fr, 20.0, if focused { pal::WHITE.a(0.32) } else { pal::BORDA_FORTE }, 1.0);
+                            widgets::field_text(p, &field, R::new(fr.x + 17.0, fr.y, fr.w - 34.0, 40.0), &T::new(13.0, 400.0, pal::TEXTO), &ph, focused, caret);
+                        }));
+                        hits.push(Hit { r: fr, a: A::Field(Fid::SgdbSearch) });
+                        self.field_geo.insert(Fid::SgdbSearch, (17.0, fw - 34.0, T::new(13.0, 400.0, pal::TEXTO)));
+                        btns.push(Btn { r: R::new(fw + 8.0, y + 3.0, bw, 34.0), label: bl, icon: Some(Icon::Search), kind: Kind::Ghost, a: A::SgdbSearchGo });
+                        y += 40.0 + 12.0;
+                        if pk.searching {
+                            line(&mut ops, &mut y, t("sgdb.searching"), pal::TEXTO_3);
+                            y += 12.0;
+                        } else if let Some(list) = &pk.results {
+                            if list.is_empty() {
+                                line(&mut ops, &mut y, t("sgdb.noresults"), pal::TEXTO_3);
+                                y += 12.0;
+                            } else {
+                                // the games found, as pills that wrap
+                                let mut x = 0.0;
+                                for (gid, name, year) in list {
+                                    let l = match year {
+                                        Some(yr) => format!("{name} ({yr})"),
+                                        None => name.clone(),
+                                    };
+                                    let pw = Pill::new(&l, None, Kind::Ghost).small().w(g).min(iw);
+                                    if x > 0.0 && x + pw > iw {
+                                        x = 0.0;
+                                        y += 34.0 + 8.0;
+                                    }
+                                    btns.push(Btn { r: R::new(x, y, pw, 34.0), label: l, icon: None, kind: Kind::Ghost, a: A::SgdbGame(*gid) });
+                                    x += pw + 8.0;
+                                }
+                                y += 34.0 + 20.0;
+                            }
+                        }
+                    }
+                    if let Some(e) = &pk.err {
+                        line(&mut ops, &mut y, tv("error", &[("e", e)]), pal::ERRO);
+                        y += 12.0;
+                    }
+                    // the pictures
+                    if pk.opts.is_empty() {
+                        if pk.loading {
+                            line(&mut ops, &mut y, t("sgdb.loading"), pal::TEXTO_3);
+                        } else if pk.game.is_some() && pk.err.is_none() {
+                            line(&mut ops, &mut y, t("sgdb.empty"), pal::TEXTO_3);
+                        }
+                    } else {
+                        let (base, ratio, contain) = match pk.kind {
+                            "cover" => (150.0, 1.5, false),
+                            "hero" => (252.0, 31.0 / 96.0, false),
+                            "logo" => (252.0, 0.45, true),
+                            _ => (120.0, 1.0, true),
+                        };
+                        let cols = (((iw + 12.0) / (base + 12.0)).floor() as usize).max(1);
+                        let cw = (iw - 12.0 * (cols as f32 - 1.0)) / cols as f32;
+                        let chh = (cw * ratio).round();
+                        for (i, (idx, thumb)) in pk.opts.iter().enumerate() {
+                            let r = R::new((i % cols) as f32 * (cw + 12.0), y + (i / cols) as f32 * (chh + 12.0), cw, chh);
+                            let (kw, kh) = if contain { (cw - 16.0, chh - 16.0) } else { (cw, chh) };
+                            let key = Key::new(thumb, (kw * sc).round() as u32, (kh * sc).round() as u32, !contain, 0.5);
+                            let px = self.images.get(&key);
+                            keys.push(key);
+                            let a = A::SgdbPick(*idx);
+                            let on = hov.as_ref() == Some(&a);
+                            let getting = pk.getting == Some(*idx);
+                            let gl = t("sgdb.getting");
+                            ops.push(Box::new(move |p| {
+                                p.rrect(r, 10.0, pal::FUNDO);
+                                if contain {
+                                    checker(p, r);
+                                }
+                                if let Some(px) = &px {
+                                    if contain {
+                                        let (pw, ph) = (px.w as f32 / p.g.scale(), px.h as f32 / p.g.scale());
+                                        p.image(px, R::new(r.x + (r.w - pw) / 2.0, r.y + (r.h - ph) / 2.0, pw, ph), 0.0, 1.0);
+                                    } else {
+                                        p.image(px, r, 10.0, 1.0);
+                                    }
+                                }
+                                p.stroke(R::new(r.x - 0.5, r.y - 0.5, r.w + 1.0, r.h + 1.0), 10.5, if on || getting { pal::WHITE.a(0.5) } else { pal::BORDA }, if getting { 2.0 } else { 1.0 });
+                                if getting {
+                                    p.rrect(r, 10.0, pal::BLACK.a(0.55));
+                                    p.text(&gl, &T::new(13.0, 550.0, pal::TEXTO).center(), r);
+                                }
+                            }));
+                            hits.push(Hit { r, a });
+                        }
+                        y += pk.opts.len().div_ceil(cols) as f32 * (chh + 12.0) - 12.0 + 16.0;
+                        // how many, and the next page
+                        let count = tv("sgdb.count", &[("n", &pk.opts.len().to_string()), ("total", &pk.total.to_string())]);
+                        let ct = T::new(12.0, 400.0, pal::TEXTO_4);
+                        let more = (pk.opts.len() as u64) < pk.total;
+                        let mut cx = 0.0;
+                        if more {
+                            let ml = if pk.loading { t("sgdb.loading") } else { t("sgdb.more") };
+                            let mw = Pill::new(&ml, None, Kind::Ghost).small().w(g);
+                            btns.push(Btn { r: R::new(0.0, y, mw, 34.0), label: ml, icon: None, kind: Kind::Ghost, a: A::SgdbMore });
+                            cx = mw + 16.0;
+                        }
+                        let yy = y;
+                        ops.push(Box::new(move |p| p.text(&count, &ct, R::new(cx, yy, iw - cx, 34.0))));
+                        y += 34.0;
+                    }
+                    y += 16.0;
+                    let nt = t("sgdb.hint");
+                    let nh = g.measure(&nt, &note_t(), iw).1;
+                    ops.push(Box::new(move |p| p.text(&nt, &note_t(), R::new(0.0, y, iw, nh + 4.0))));
+                    y += nh;
+                }
+                let _ = st;
             }
             Body::Coll { coll, .. } => {
                 let main = if coll.is_some() { t("save") } else { t("coll.create") };
@@ -609,6 +826,13 @@ impl App {
         let pills: Vec<(R, String, Option<Icon>, Kind, bool)> = btns.into_iter().map(|b| (b.r, b.label, b.icon, b.kind, hov.as_ref() == Some(&b.a))).collect();
         // scrim, panel, content
         let g = &self.g;
+        if s.born {
+            // a repaint while the opening slide still runs (content that arrived in under 300 ms): the slide would put
+            // the panel back where the first, smaller content had it, so it stops where it is
+            for v in [s.panel.visual(), s.clip.visual()] {
+                let _ = v.StopAnimation(&windows_core::HSTRING::from("Offset"));
+            }
+        }
         s.scrim.paint(g, R::new(0.0, 0.0, vw, vh), |p| p.fill(R::new(0.0, 0.0, vw, vh), C(5.0 / 255.0, 6.0 / 255.0, 8.0 / 255.0, 0.7)));
         const SH: f32 = 40.0;
         s.panel.paint(g, R::new(pr.x - SH, pr.y - SH, pr.w + 2.0 * SH, pr.h + 2.0 * SH), |p| {
@@ -691,6 +915,98 @@ impl App {
                     f.preview.insert(k.to_string(), None);
                 }
                 self.paint_sheet();
+            }
+            (Body::Form(_), A::ArtSgdb(k)) => self.open_sgdb(k),
+            (Body::Sgdb(_), A::SgdbBack) => self.sgdb_back(),
+            (Body::Sgdb(pk), A::SgdbMore) => {
+                if !pk.loading {
+                    let (page, game) = (pk.page + 1, pk.game.as_ref().map(|g| g.0));
+                    self.sgdb_load(page, game);
+                }
+            }
+            (Body::Sgdb(pk), A::SgdbPick(i)) => {
+                if pk.getting.is_some() {
+                    return;
+                }
+                let kind = pk.kind;
+                if let Some(Sheet { body: Body::Sgdb(pk), .. }) = self.sheet.as_mut() {
+                    pk.getting = Some(i);
+                }
+                self.paint_sheet();
+                spawn(
+                    move || crate::commands::sgdb_pick(h.state(), i).map(|p| serde_json::to_value(p).unwrap_or(Value::Null)),
+                    move |a, r| {
+                        if let Some(Sheet { body: Body::Sgdb(pk), .. }) = a.sheet.as_mut() {
+                            pk.getting = None;
+                        } else {
+                            return;
+                        }
+                        match r {
+                            Ok(v) => {
+                                a.sgdb_back();
+                                a.manual_picked(kind, &v);
+                            }
+                            Err(e) => {
+                                a.toast(&tv("error", &[("e", &e)]), true, 3200);
+                                a.paint_sheet();
+                            }
+                        }
+                    },
+                );
+            }
+            (Body::Sgdb(pk), A::SgdbNotThis) => {
+                let name = pk.game.as_ref().map(|g| g.1.clone()).unwrap_or_default();
+                if let Some(Sheet { body: Body::Sgdb(pk), .. }) = self.sheet.as_mut() {
+                    pk.search_open = true;
+                }
+                let mut f = Field::new(&name, 120);
+                f.anchor = 0;
+                self.fields.insert(Fid::SgdbSearch, f);
+                self.focus_field(Fid::SgdbSearch);
+                self.paint_sheet();
+            }
+            (Body::Sgdb(_), A::SgdbSearchGo) => {
+                let term = self.fields.get(&Fid::SgdbSearch).map(|f| f.text.trim().to_string()).unwrap_or_default();
+                if term.is_empty() {
+                    return;
+                }
+                let seq = if let Some(Sheet { body: Body::Sgdb(pk), .. }) = self.sheet.as_mut() {
+                    pk.searching = true;
+                    pk.results = None;
+                    pk.seq += 1;
+                    pk.seq
+                } else {
+                    return;
+                };
+                self.paint_sheet();
+                spawn(
+                    move || crate::commands::sgdb_search(term),
+                    move |a, r| {
+                        let Some(Sheet { body: Body::Sgdb(pk), .. }) = a.sheet.as_mut() else { return };
+                        if pk.seq != seq {
+                            return;
+                        }
+                        pk.searching = false;
+                        match r {
+                            Ok(list) => pk.results = Some(list.into_iter().map(|g| (g.id, g.name, g.year)).collect()),
+                            Err(e) => pk.err = Some(e),
+                        }
+                        a.paint_sheet();
+                    },
+                );
+            }
+            (Body::Sgdb(pk), A::SgdbGame(gid)) => {
+                // only a game in the library keeps the match, and only a different game is worth saying so
+                let named = pk.form.id.is_some() && pk.game.as_ref().map(|g| g.0) != Some(gid);
+                if let Some(Sheet { body: Body::Sgdb(pk), .. }) = self.sheet.as_mut() {
+                    pk.search_open = false;
+                    pk.results = None;
+                }
+                self.focus = None;
+                self.sgdb_load(0, Some(gid));
+                if named {
+                    self.sgdb_fixed = true;
+                }
             }
             (Body::Form(_), A::ManualSave) => self.save_manual(),
             (Body::Form(f), A::ManualRemove) => {
@@ -792,6 +1108,97 @@ impl App {
                         a.toast(&tv("coll.added", &[("name", &gname), ("coll", &name)]), false, 3200);
                     }
                 }
+            },
+        );
+    }
+
+    /// The SteamGridDB picker for one kind, in place of the art sheet (kept, with what was picked so far).
+    pub fn open_sgdb(&mut self, kind: &'static str) {
+        let Some(s) = self.sheet.take() else { return };
+        let Body::Form(form) = s.body else { return };
+        self.open_sheet(Body::Sgdb(Box::new(Pick {
+            form,
+            kind,
+            has_key: self.has_key,
+            game: None,
+            opts: Vec::new(),
+            total: 0,
+            page: 0,
+            loading: true,
+            err: None,
+            getting: None,
+            search_open: false,
+            searching: false,
+            results: None,
+            seq: 0,
+        })));
+        self.fields.insert(Fid::SgdbSearch, Field::new("", 120));
+        self.sgdb_load(0, None);
+    }
+
+    /// Back to the art sheet as it was.
+    pub fn sgdb_back(&mut self) {
+        let Some(s) = self.sheet.take() else { return };
+        let Body::Sgdb(pk) = s.body else { return };
+        if self.focus == Some(Fid::SgdbSearch) {
+            self.focus = None;
+        }
+        self.open_sheet(Body::Form(pk.form));
+    }
+
+    /// One page of pictures (0 starts again); `game` is the SteamGridDB game to use instead of the automatic match.
+    fn sgdb_load(&mut self, page: u32, game: Option<u64>) {
+        let name_field = self.fields.get(&Fid::ManualName).map(|f| f.text.trim().to_string()).unwrap_or_default();
+        let Some(Sheet { body: Body::Sgdb(pk), .. }) = self.sheet.as_mut() else { return };
+        if !pk.has_key {
+            pk.loading = false;
+            self.paint_sheet();
+            return;
+        }
+        pk.loading = true;
+        pk.err = None;
+        pk.seq += 1;
+        let seq = pk.seq;
+        if page == 0 {
+            pk.opts.clear();
+            pk.total = 0;
+        }
+        let id = pk.form.id.clone();
+        let kind = pk.kind;
+        let name = id.as_deref().and_then(|i| self.game(i)).map(|g| g.name.clone()).unwrap_or(name_field);
+        self.paint_sheet();
+        let h = self.handle.clone();
+        spawn(
+            move || crate::commands::sgdb_art(h.state(), id, name, kind.to_string(), game, page),
+            move |a, r| {
+                let fixed = std::mem::take(&mut a.sgdb_fixed);
+                let Some(Sheet { body: Body::Sgdb(pk), .. }) = a.sheet.as_mut() else { return };
+                if pk.seq != seq {
+                    return;
+                }
+                pk.loading = false;
+                match r {
+                    Ok(v) => {
+                        pk.has_key = v.has_key;
+                        pk.game = v.game.map(|g| (g.id, g.name, g.year));
+                        pk.total = v.total;
+                        pk.page = page;
+                        pk.opts.extend(v.options.into_iter().map(|o| (o.index, o.thumb)));
+                        if fixed {
+                            if let Some((_, n, _)) = &pk.game {
+                                let n = n.clone();
+                                a.toast(&tv("sgdb.fixed", &[("name", &n)]), false, 3200);
+                            }
+                        }
+                    }
+                    Err(e) => pk.err = Some(e),
+                }
+                if let Some(t) = a.test.as_mut() {
+                    if let Some(Sheet { body: Body::Sgdb(pk), .. }) = a.sheet.as_ref() {
+                        t.note("sgdbPage", serde_json::json!({ "kind": pk.kind, "game": pk.game.as_ref().map(|g| g.1.clone()), "shown": pk.opts.len(), "total": pk.total, "page": pk.page, "err": pk.err }));
+                    }
+                }
+                a.paint_sheet();
             },
         );
     }

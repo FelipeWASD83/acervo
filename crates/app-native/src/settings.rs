@@ -181,6 +181,33 @@ impl App {
             ops.push(Box::new(move |p| p.text(&ktext, &st, R::new(0.0, y, w, kh + 4.0))));
         }
         y += kh + 24.0;
+        // always SteamGridDB, per kind (several can be on)
+        {
+            let kinds = crate::sheets::KINDS;
+            let labels: Vec<String> = kinds.iter().map(|k| t(&format!("art.{k}"))).collect();
+            let (outer, btns) = widgets::seg_layout(g, 0.0, 0.0, &labels, 28.0, None);
+            let lh = label(&mut ops, y, t("set.prefer"), t("set.prefer.sub"), outer.w);
+            let rowh = lh.max(outer.h);
+            let sy = y + (rowh - outer.h) / 2.0;
+            let so = outer.moved(w - outer.w, sy);
+            let items: Vec<(R, String, bool, bool)> = btns
+                .iter()
+                .zip(&labels)
+                .zip(kinds)
+                .map(|((r, l), k)| {
+                    let r = r.moved(w - outer.w, sy);
+                    hits.push(Hit { r: r.moved(x0, y0), a: A::Prefer(k) });
+                    (r, l.clone(), s.sgdb_prefer.iter().any(|x| x == k), hov.as_ref() == Some(&A::Prefer(k)))
+                })
+                .collect();
+            ops.push(Box::new(move |p| {
+                widgets::seg_bg(p, so);
+                for (r, l, on, h) in &items {
+                    widgets::seg_button(p, *r, l, *on, *h);
+                }
+            }));
+            y += rowh + 24.0;
+        }
         // ---- other folders
         group_top(&mut ops, y);
         y += 1.0 + 24.0;
@@ -350,6 +377,18 @@ impl App {
                 if key == "showUsage" {
                     self.dirty.usage = true;
                 }
+                self.render_settings();
+            }
+            A::Prefer(k) => {
+                let mut list = self.settings.sgdb_prefer.clone();
+                if let Some(i) = list.iter().position(|x| x == k) {
+                    list.remove(i);
+                } else {
+                    list.push(k.to_string());
+                }
+                // in the KINDS order, so the file reads the same whatever the order of the clicks
+                list.sort_by_key(|x| crate::sheets::KINDS.iter().position(|k| k == x));
+                self.save_settings(serde_json::json!({ "sgdbPrefer": list }));
                 self.render_settings();
             }
             A::KeySave | A::KeyRemove => {

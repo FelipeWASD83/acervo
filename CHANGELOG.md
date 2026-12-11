@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.1.0 (11/12/2026)
+
+**Novo**
+- Escolher arte do SteamGridDB sem sair do Acervo: na janela Artes de qualquer jogo (e na de adicionar ou editar um jogo à mão), cada arte tem "Do SteamGridDB", que abre as imagens daquele tipo que o site tem para o jogo, 24 por vez, com "Mostrar mais" para ver o resto. A que você clicar entra como sua, no lugar da arte da loja, quando você salvar; Voltar ou Esc devolvem para a janela Artes sem perder o que já foi escolhido.
+- "Não é esse jogo?": quando o SteamGridDB achou o jogo errado, dá para procurar pelo nome e escolher o certo. Num jogo da biblioteca, a troca fica guardada e as artes automáticas dele passam a vir desse jogo.
+- "Usar sempre o SteamGridDB" nos Ajustes: em cada tipo de arte marcado (capa, fundo, logo, ícone), a imagem do SteamGridDB vem antes da que a loja tem, para a biblioteca inteira. As artes que você escolheu continuam na frente. Precisa da chave.
+
+**Corrigido**
+- Dois cliques rápidos nos Ajustes podiam desfazer um ao outro (o segundo voltava ao estado do primeiro). Agora os ajustes são salvos em ordem.
+
 ## 2.0.0 (11/12/2026)
 
 **Mudou**

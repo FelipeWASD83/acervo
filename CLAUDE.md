@@ -24,6 +24,17 @@ bandeja em Rust puro que conta as horas. Repositório
   prévia sai por `http://art.localhost/_pick/<token>`. Jogo à mão sem ícone próprio: o trabalhador de arte lê o ícone do
   exe (`exe_icon`, `PrivateExtractIconsW` a 256 px, sem abrir o programa) e grava `exe-icon.png`, que vem depois do
   ícone próprio e antes do SteamGridDB; trocar o exe apaga esse arquivo.
+- SteamGridDB dentro do app (2.1.0): "Do SteamGridDB" em cada arte da janela Artes abre o seletor (`Body::Sgdb` em
+  `sheets.rs`, comandos `sgdb_art`, `sgdb_pick` e `sgdb_search`): 24 por página (`page`/`limit` da API v2), miniaturas
+  baixadas 6 por vez em `art/_sgdb/<jogo do SteamGridDB>/` (pasta apagada a cada início) e servidas como opções
+  (`http://art.localhost/_sgdb/opt/<n>`). Clicar baixa a imagem inteira e devolve um token como o diálogo de arquivo,
+  então ela só vira `own-<tipo>` ao salvar. "Não é esse jogo?" procura pelo nome (`/search/autocomplete`); num jogo da
+  biblioteca, escolher guarda o id em `tried.sgdb_id` (`set_sgdb_id`), apaga os `sgdb-*` e os fundos baixados do jogo
+  errado (menos o fundo escolhido) e põe o jogo na fila do trabalhador. Ajuste `sgdbPrefer` (tipos): no `resolve`, o
+  `sgdb-<tipo>` passa a vir logo depois do próprio (o fundo escolhido e a arte própria continuam na frente), e o
+  trabalhador busca esses tipos mesmo com a arte da loja presente; mudar o ajuste zera a espera de 7 dias do SteamGridDB.
+  O teste do `--shots` (`sgdb` no relatório) só fala com o site se a pasta de teste tiver uma chave; sem ela, fotografa
+  o aviso de colar a chave.
 - Tempo para zerar e nota (`ratings.rs`): HowLongToBeat (busca interna do site, `/api/search/site` com o token de
   `/init` e `Referer`/`Origin` do site; num 404 acha o caminho novo no JavaScript do site e guarda em
   `hltb-path.txt`) e nota do Metacritic (campo `metacritic` do `appdetails` da Steam, senão a busca do
@@ -82,6 +93,11 @@ exe: o `build.rs` da nativa gera o bloco de versão a partir do `Cargo.toml`.
     duas vezes).
   - Chamada que chega durante um laço de mensagens aninhado (a foto) volta para a fila e só é re-postada quando o app
     termina, senão o laço gira nela para sempre.
+  - Os ajustes são salvos numa thread só, em ordem, e só a resposta ao último salvamento substitui o que está na
+    tela: salvos em threads soltas, dois cliques rápidos terminavam fora de ordem e o mais velho desfazia o mais novo.
+  - Repintar uma janela (sheet) durante o deslize de entrada para a animação de posição antes: senão ela termina na
+    posição do conteúdo antigo. A foto da janela escondida pode sair com um quadro de antes de uma mudança de menos de
+    um segundo; o teste espera antes de fotografar.
   - Ao sair, o app e o alvo da janela são soltos antes e a fila do despachante nunca (soltar ela com o compositor vivo
     termina o processo com 0xC000000D).
 
@@ -175,6 +191,6 @@ A nativa tem os números dela na seção Interface nativa.
 
 ## Versão
 
-`2.0.0`. A versão mora no `Cargo.toml` da raiz (`[workspace.package]`, que vai para os metadados do exe pelo
+`2.1.0`. A versão mora no `Cargo.toml` da raiz (`[workspace.package]`, que vai para os metadados do exe pelo
 `build.rs` da nativa) e no `crates/app/tauri.conf.json` (a janela antiga); os dois andam juntos com o topo do
 `CHANGELOG.md`.

@@ -250,6 +250,7 @@ impl App {
                     Fid::Key => Some(A::KeySave),
                     Fid::CollName => Some(A::CollSave),
                     Fid::ManualName | Fid::ManualArgs => Some(A::ManualSave),
+                    Fid::SgdbSearch => Some(A::SgdbSearchGo),
                     Fid::Search => None,
                 };
                 if let Some(a) = a {

@@ -76,6 +76,11 @@ impl AppState {
     pub fn load(opts: Opts) -> AppState {
         let snap = library::load().unwrap_or_default();
         let settings = Settings::load();
+        crate::art::set_prefer(&settings.sgdb_prefer);
+        // the SteamGridDB picker's downloads are only for the open sheet: what was not saved goes away on the next start
+        std::thread::spawn(|| {
+            let _ = std::fs::remove_dir_all(acervo_core::paths::art_dir().join(crate::commands::SGDB_PICK));
+        });
         let genres = crate::details::load_genres(&snap.games, crate::details::is_pt(&settings.language));
         let ratings = crate::ratings::load_all(&snap.games);
         let db = Db::open().map_err(|e| paths::log_line("app", &format!("hours database did not open: {e}"))).ok();

@@ -466,6 +466,7 @@ fn shots(run: &mut Run) {
         let s6 = sid.clone();
         run.report.insert("storeCoverBack".into(), json!(ui(move |a| a.game(&s6).is_some_and(|g| g.art.cover.is_some()))));
     }
+    sgdb(run);
     clicks(run);
     let no_cover: Vec<String> = ui(|a| a.games.iter().filter(|g| g.art.cover.is_none()).map(|g| g.source.to_string()).collect());
     if let Some(e) = no_cover.first() {
@@ -481,6 +482,145 @@ fn wait_saved(before: usize) {
         }
         sleep(50);
     }
+}
+
+/// The SteamGridDB options: the picker of a kind inside the art sheet (it asks the site, so with no key in the
+/// test folder it only shows the "paste a key" line), the search for another game, a pick that comes back to the
+/// sheet as a preview, and "always SteamGridDB" in the settings.
+fn sgdb(run: &mut Run) {
+    use crate::app::A;
+    use crate::sheets::{Body, Sheet};
+    // (loading, has key, shown, total, game, results, form preview of the kind)
+    fn state() -> Option<(bool, bool, usize, u64, Option<String>, Option<usize>, bool)> {
+        ui(|a| match a.sheet.as_ref() {
+            Some(Sheet { body: Body::Sgdb(pk), .. }) => Some((pk.loading || pk.getting.is_some(), pk.has_key, pk.opts.len(), pk.total, pk.game.as_ref().map(|g| g.1.clone()), if pk.searching { None } else { pk.results.as_ref().map(|r| r.len()) }, false)),
+            // the art sheet counts as "still loading" so a wait for the picker does not stop on it
+            Some(Sheet { body: Body::Form(f), .. }) => Some((true, false, 0, 0, None, None, f.preview.values().any(|v| v.is_some()))),
+            _ => None,
+        })
+    }
+    fn settle(pred: impl Fn(&(bool, bool, usize, u64, Option<String>, Option<usize>, bool)) -> bool) {
+        for _ in 0..600 {
+            if state().is_some_and(|s| pred(&s)) {
+                return;
+            }
+            sleep(100);
+        }
+    }
+    // the most played Steam game: the one most likely to have many pictures there
+    let Some(sid) = ui(|a| a.games.iter().filter(|g| g.source == "steam").max_by_key(|g| g.minutes).map(|g| g.id.clone())) else { return };
+    let mut rep = Map::new();
+    let s1 = sid.clone();
+    ui(move |a| a.open_art(&s1));
+    sleep(300);
+    run.shot("9-art-sgdb-links");
+    ui(|a| a.click(A::ArtSgdb("cover"), Default::default()));
+    settle(|s| !s.0);
+    run.shot("9-sgdb-cover");
+    let st = state().unwrap_or_default();
+    rep.insert("hasKey".into(), json!(st.1));
+    rep.insert("cover".into(), json!({ "shown": st.2, "total": st.3, "game": st.4 }));
+    if st.1 && (st.2 as u64) < st.3 {
+        let before = st.2;
+        ui(|a| a.click(A::SgdbMore, Default::default()));
+        settle(move |s| !s.0 && s.2 > before);
+        let st = state().unwrap_or_default();
+        rep.insert("more".into(), json!({ "before": before, "after": st.2 }));
+        run.shot("9-sgdb-more");
+    }
+    if st.1 {
+        // "not this game?": the search lists games by name; picking the first one loads its pictures
+        let name = st.4.clone().unwrap_or_default();
+        ui(|a| a.click(A::SgdbNotThis, Default::default()));
+        let field = ui(|a| a.fields.get(&crate::app::Fid::SgdbSearch).map(|f| f.text.clone()).unwrap_or_default());
+        rep.insert("searchPrefilled".into(), json!(field == name));
+        ui(|a| a.click(A::SgdbSearchGo, Default::default()));
+        settle(|s| s.5.is_some());
+        let found = state().and_then(|s| s.5).unwrap_or(0);
+        rep.insert("searchResults".into(), json!(found));
+        run.shot("9-sgdb-search");
+        let first = ui(|a| match a.sheet.as_ref() {
+            Some(Sheet { body: Body::Sgdb(pk), .. }) => pk.results.as_ref().and_then(|r| r.first().map(|g| g.0)),
+            _ => None,
+        });
+        if let Some(gid) = first {
+            ui(move |a| a.click(A::SgdbGame(gid), Default::default()));
+            settle(|s| !s.0);
+            let st = state().unwrap_or_default();
+            rep.insert("afterGame".into(), json!({ "shown": st.2, "game": st.4 }));
+            let s2 = sid.clone();
+            rep.insert("matchKept".into(), json!(ui(move |a| a.st.art.known_sgdb_id(&s2)) == Some(gid)));
+        }
+        let s3 = sid.clone();
+        ui(move |a| {
+            a.close_sheet();
+            a.open_art(&s3);
+        });
+        sleep(300);
+        // a pick comes back to the art sheet as a preview, saved only with the sheet (the first kind that has pictures)
+        let mut picked = false;
+        for k in ["logo", "hero", "icon", "cover"] {
+            ui(move |a| a.click(A::ArtSgdb(k), Default::default()));
+            settle(|s| !s.0);
+            // the hidden window's capture can hand back a frame from before a change that came in a moment ago
+            sleep(1500);
+            run.shot(&format!("9-sgdb-{k}"));
+            let st = state().unwrap_or_default();
+            rep.insert(k.into(), json!({ "shown": st.2, "total": st.3 }));
+            if !picked && st.2 > 0 {
+                ui(|a| a.click(A::SgdbPick(0), Default::default()));
+                settle(|s| s.6);
+                picked = state().is_some_and(|s| s.6);
+                rep.insert("picked".into(), json!({ "kind": k, "ok": picked }));
+                run.shot("9-sgdb-picked");
+            } else {
+                ui(|a| a.click(A::SgdbBack, Default::default()));
+                sleep(200);
+            }
+        }
+    }
+    // Esc in the picker goes back to the art sheet instead of closing it
+    ui(|a| {
+        a.close_sheet();
+        a.open_art(&a.games.iter().filter(|g| g.source == "steam").max_by_key(|g| g.minutes).map(|g| g.id.clone()).unwrap_or_default());
+        a.click(A::ArtSgdb("icon"), Default::default());
+        a.key_down(0x1B, false, false);
+    });
+    rep.insert("escBack".into(), json!(ui(|a| matches!(a.sheet.as_ref().map(|s| &s.body), Some(Body::Form(_))))));
+    ui(|a| a.close_sheet());
+    wait_sheet_closed();
+    // always SteamGridDB: two kinds on, one off again; the setting and the order of the pictures follow
+    ui(|a| a.save_settings(json!({ "sgdbPrefer": [] })));
+    sleep(300);
+    ui(|a| {
+        a.show(View::Settings, false);
+        a.click(A::Prefer("cover"), Default::default());
+        a.click(A::Prefer("logo"), Default::default());
+    });
+    sleep(500);
+    run.shot("5-settings-prefer");
+    let on = ui(|a| a.settings.sgdb_prefer.clone());
+    ui(|a| a.click(A::Prefer("logo"), Default::default()));
+    sleep(500);
+    let after = ui(|a| a.st.settings.lock().unwrap().sgdb_prefer.clone());
+    rep.insert("prefer".into(), json!({ "on": on, "after": after }));
+    // with a key, the worker fetches SteamGridDB's cover for the game and it becomes the one in use
+    if rep.get("hasKey").and_then(Value::as_bool) == Some(true) {
+        let mut file = String::new();
+        for _ in 0..200 {
+            let s4 = sid.clone();
+            file = ui(move |a| {
+                let st = a.st.clone();
+                st.game(&s4).and_then(|g| crate::art::resolve(&g, &st.meta(&s4), "cover")).and_then(|p| p.file_stem().map(|f| f.to_string_lossy().into_owned())).unwrap_or_default()
+            });
+            if file == "sgdb-cover" || file == "own-cover" {
+                break;
+            }
+            sleep(100);
+        }
+        rep.insert("preferCover".into(), json!(file));
+    }
+    run.report.insert("sgdb".into(), Value::Object(rep));
 }
 
 fn wait_sheet_closed() {

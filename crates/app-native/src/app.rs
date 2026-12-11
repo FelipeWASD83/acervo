@@ -64,6 +64,8 @@ pub enum A {
     // settings
     Lang(&'static str),
     Switch(&'static str),
+    /// a kind of art in "always use SteamGridDB"
+    Prefer(&'static str),
     KeySave,
     KeyRemove,
     FolderRemove(String),
@@ -80,6 +82,14 @@ pub enum A {
     ManualPickExe,
     ArtSlot(&'static str),
     ArtRemove(&'static str),
+    /// the SteamGridDB picker of one kind, from the art sheet
+    ArtSgdb(&'static str),
+    SgdbPick(usize),
+    SgdbMore,
+    SgdbNotThis,
+    SgdbSearchGo,
+    SgdbGame(u64),
+    SgdbBack,
     ManualSave,
     ManualRemove,
     SheetCancel,
@@ -97,6 +107,7 @@ pub enum Fid {
     CollName,
     ManualName,
     ManualArgs,
+    SgdbSearch,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -210,6 +221,8 @@ impl Field {
 pub struct App {
     /// when the animation clock last ticked
     pub last_tick: Option<Instant>,
+    /// the SteamGridDB game of a game was just changed in the picker: say so when its pictures arrive
+    pub sgdb_fixed: bool,
     pub g: Gfx,
     pub hwnd: HWND,
     pub handle: AppHandle,
@@ -354,6 +367,7 @@ impl App {
             scroll: Scroll::default(),
             sheet_scroll: Scroll::default(),
             last_tick: None,
+            sgdb_fixed: false,
             dragging_size: false,
             size_save_at: None,
             search_at: None,
@@ -469,14 +483,35 @@ impl App {
                 self.settings = s;
             }
         }
+        // one thread, in order: two quick clicks saved on two threads could finish the other way round and the older
+        // answer would undo the newer click; and only the answer to the last save replaces what is on screen
+        static SAVER: std::sync::OnceLock<std::sync::Mutex<std::sync::mpsc::Sender<Box<dyn FnOnce() + Send>>>> = std::sync::OnceLock::new();
+        static PENDING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let tx = SAVER.get_or_init(|| {
+            let (tx, rx) = std::sync::mpsc::channel::<Box<dyn FnOnce() + Send>>();
+            std::thread::Builder::new()
+                .name("acervo-settings".into())
+                .spawn(move || {
+                    for job in rx {
+                        job();
+                    }
+                })
+                .expect("settings thread");
+            std::sync::Mutex::new(tx)
+        });
+        PENDING.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let h = self.handle.clone();
-        spawn(
-            move || crate::commands::save_settings(h.clone(), h.state(), patch),
-            |a, r| match r {
-                Ok(s) => a.settings = s,
-                Err(e) => a.toast(&tv("error", &[("e", &e)]), true, 3200),
-            },
-        );
+        let _ = tx.lock().unwrap().send(Box::new(move || {
+            let r = crate::commands::save_settings(h.clone(), h.state(), patch);
+            crate::win::post(Box::new(move |a: &mut App| {
+                let last = PENDING.fetch_sub(1, std::sync::atomic::Ordering::SeqCst) == 1;
+                match r {
+                    Ok(s) if last => a.settings = s,
+                    Ok(_) => {}
+                    Err(e) => a.toast(&tv("error", &[("e", &e)]), true, 3200),
+                }
+            }));
+        }));
     }
 
     // ------------------------------------------------------------ layout helpers
@@ -962,6 +997,9 @@ impl App {
         if vk == VK_ESCAPE {
             if self.menu.is_some() {
                 self.close_menu();
+            } else if self.sheet.as_ref().is_some_and(|s| matches!(s.body, crate::sheets::Body::Sgdb(_))) {
+                // the SteamGridDB picker goes back to the art sheet, keeping what was picked there
+                self.sgdb_back();
             } else if self.sheet.is_some() {
                 self.close_sheet();
             } else if self.view == View::Game {
@@ -1067,9 +1105,10 @@ impl App {
                 self.render_library();
             }
             A::MenuItem(i) => self.menu_click(i),
-            A::Lang(_) | A::Switch(_) | A::KeySave | A::KeyRemove | A::FolderRemove(_) | A::FolderAdd | A::UpdateCheck | A::UpdateInstall | A::OpenData => self.settings_click(a),
+            A::Lang(_) | A::Switch(_) | A::Prefer(_) | A::KeySave | A::KeyRemove | A::FolderRemove(_) | A::FolderAdd | A::UpdateCheck | A::UpdateInstall | A::OpenData => self.settings_click(a),
+            A::Scrim if self.sheet.as_ref().is_some_and(|s| matches!(s.body, crate::sheets::Body::Sgdb(_))) => self.sgdb_back(),
             A::SheetClose | A::Scrim | A::SheetCancel => self.close_sheet(),
-            A::BgPick(_) | A::BgDefault | A::BgOwn | A::ManualPickExe | A::ArtSlot(_) | A::ArtRemove(_) | A::ManualSave | A::ManualRemove | A::Confirm | A::CollSave => self.sheet_click(a),
+            A::BgPick(_) | A::BgDefault | A::BgOwn | A::ManualPickExe | A::ArtSlot(_) | A::ArtRemove(_) | A::ArtSgdb(_) | A::SgdbPick(_) | A::SgdbMore | A::SgdbNotThis | A::SgdbSearchGo | A::SgdbGame(_) | A::SgdbBack | A::ManualSave | A::ManualRemove | A::Confirm | A::CollSave => self.sheet_click(a),
             A::Block => {}
         }
     }

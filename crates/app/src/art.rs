@@ -11,6 +11,7 @@ use acervo_core::{paths, settings, util};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter};
@@ -19,6 +20,19 @@ pub const KINDS: [&str; 4] = ["cover", "hero", "logo", "icon"];
 const SGDB: &str = "https://www.steamgriddb.com/api/v2";
 /// A game SteamGridDB did not know is asked again only after this long.
 const RETRY_SECS: i64 = 7 * 24 * 3600;
+
+/// Kinds whose SteamGridDB picture comes before the store's (a bit per kind, in KINDS order): the setting
+/// `sgdbPrefer`, kept here so `resolve` doesn't read the settings file for every picture.
+static PREFER: AtomicU8 = AtomicU8::new(0);
+
+pub fn set_prefer(kinds: &[String]) {
+    let bits = KINDS.iter().enumerate().filter(|(_, k)| kinds.iter().any(|x| x == *k)).fold(0u8, |b, (i, _)| b | 1 << i);
+    PREFER.store(bits, Ordering::Relaxed);
+}
+
+fn prefers(kind: &str) -> bool {
+    KINDS.iter().position(|k| *k == kind).is_some_and(|i| PREFER.load(Ordering::Relaxed) & (1 << i) != 0)
+}
 
 #[derive(Serialize, Deserialize, Default, Clone)]
 struct Tried {
@@ -93,8 +107,11 @@ pub fn resolve(g: &Game, m: &Meta, kind: &str) -> Option<PathBuf> {
     let chosen_bg = if kind == "hero" { m.background.as_ref().map(PathBuf::from).filter(|p| p.is_file()) } else { None };
     // the person's own pictures win over everything but a background chosen later; a game added by hand gets the
     // icon of its own program before anything downloaded
+    // with "always SteamGridDB" on for this kind, its picture comes before what the store keeps
+    let sgdb_first = if prefers(kind) { find_file(&dir, &format!("sgdb-{kind}")) } else { None };
     chosen_bg
         .or_else(|| find_file(&dir, &format!("own-{kind}")))
+        .or(sgdb_first)
         .or(local)
         .or_else(|| if kind == "icon" { find_file(&dir, EXE_ICON) } else { None })
         .or_else(|| find_file(&dir, &format!("sgdb-{kind}")))
@@ -197,6 +214,42 @@ impl ArtStore {
 
     pub fn set_options(&self, id: &str, opts: Vec<BgOption>) {
         self.options.lock().unwrap().insert(id.to_string(), opts);
+    }
+
+    /// The person said which SteamGridDB game this is (the automatic match was wrong): kept, and what came from the
+    /// wrong game goes away so the worker fetches it again (a background chosen from it stays).
+    pub fn set_sgdb_id(&self, id: &str, sid: u64, keep: Option<&Path>) {
+        {
+            let mut idx = self.index.lock().unwrap();
+            let t = idx.tried.entry(id.to_string()).or_default();
+            if t.sgdb_id == Some(sid) {
+                return;
+            }
+            t.sgdb_id = Some(sid);
+            t.sgdb_at = 0;
+        }
+        self.save_index();
+        let dir = game_dir(id);
+        for kind in KINDS {
+            while let Some(p) = find_file(&dir, &format!("sgdb-{kind}")) {
+                if std::fs::remove_file(&p).is_err() {
+                    break;
+                }
+            }
+        }
+        if let Ok(rd) = std::fs::read_dir(dir.join("alt")) {
+            for p in rd.flatten().map(|e| e.path()) {
+                if Some(p.as_path()) != keep {
+                    let _ = std::fs::remove_file(p);
+                }
+            }
+        }
+        self.enqueue([id.to_string()]);
+    }
+
+    /// The SteamGridDB game this one was matched to, without asking the site.
+    pub fn known_sgdb_id(&self, id: &str) -> Option<u64> {
+        self.index.lock().unwrap().tried.get(id).and_then(|t| t.sgdb_id)
     }
 
     pub fn sgdb_id(&self, g: &Game, key: &str) -> Option<u64> {
@@ -512,6 +565,63 @@ fn sgdb_query(kind: &str) -> &'static str {
     }
 }
 
+/// One picture on SteamGridDB, as the picker shows it.
+#[derive(Clone, Debug)]
+pub struct SgdbImage {
+    pub id: u64,
+    pub url: String,
+    pub thumb: String,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// One page of pictures of a kind (`limit` up to 50), and how many there are in all.
+pub fn sgdb_page(key: &str, sgdb_id: u64, kind: &str, page: u32, limit: u32) -> Option<(Vec<SgdbImage>, u64)> {
+    let path = format!("{}&limit={}&page={page}", sgdb_query(kind).replace("{id}", &sgdb_id.to_string()), limit.min(50));
+    let v = sgdb_get(key, &path)?;
+    let list = v["data"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|i| {
+            let url = i["url"].as_str()?.to_string();
+            Some(SgdbImage {
+                id: i["id"].as_u64().unwrap_or(0),
+                thumb: i["thumb"].as_str().unwrap_or(&url).to_string(),
+                url,
+                width: i["width"].as_u64().unwrap_or(0) as u32,
+                height: i["height"].as_u64().unwrap_or(0) as u32,
+            })
+        })
+        .collect::<Vec<_>>();
+    let total = v["total"].as_u64().unwrap_or(list.len() as u64);
+    Some((list, total))
+}
+
+/// A SteamGridDB game: id, name and release year.
+pub type SgdbGame = (u64, String, Option<i32>);
+
+fn year_of(v: &serde_json::Value) -> Option<i32> {
+    let secs = v["release_date"].as_i64()?;
+    // days since 1970 to a year (good enough for a label)
+    Some(1970 + (secs as f64 / 31_556_952.0).floor() as i32)
+}
+
+pub fn sgdb_game(key: &str, sgdb_id: u64) -> Option<SgdbGame> {
+    let v = sgdb_get(key, &format!("/games/id/{sgdb_id}"))?;
+    Some((sgdb_id, v["data"]["name"].as_str()?.to_string(), year_of(&v["data"])))
+}
+
+/// Games whose name matches, as SteamGridDB's own search box lists them.
+pub fn sgdb_search(key: &str, term: &str) -> Vec<SgdbGame> {
+    let q = urlencoding::encode(term.trim()).into_owned();
+    if q.is_empty() {
+        return vec![];
+    }
+    let Some(v) = sgdb_get(key, &format!("/search/autocomplete/{q}")) else { return vec![] };
+    v["data"].as_array().into_iter().flatten().filter_map(|g| Some((g["id"].as_u64()?, g["name"].as_str()?.to_string(), year_of(g)))).take(12).collect()
+}
+
 /// Image list of one kind for a SteamGridDB game: (image id, full url, thumb url).
 pub fn sgdb_images(key: &str, sgdb_id: u64, kind: &str) -> Vec<(u64, String, String)> {
     let path = sgdb_query(kind).replace("{id}", &sgdb_id.to_string());
@@ -566,7 +676,7 @@ fn missing(g: &Game, m: &Meta) -> Vec<&'static str> {
             "cover" => resolve(g, m, "cover").is_none() || (g.local_art.cover.is_none() && g.source == Some(Source::Cartucho) && find_file(&game_dir(&g.id), "sgdb-cover").is_none()),
             "hero" => existing(&g.local_art.hero).is_none() && find_file(&game_dir(&g.id), "own-hero").is_none() && find_file(&game_dir(&g.id), "sgdb-hero").is_none() && find_file(&game_dir(&g.id), "store-hero").is_none(),
             k => resolve(g, m, k).is_none(),
-        })
+        } || (prefers(k) && find_file(&game_dir(&g.id), &format!("own-{k}")).is_none() && find_file(&game_dir(&g.id), &format!("sgdb-{k}")).is_none()))
         .collect()
 }
 
@@ -657,6 +767,15 @@ pub fn start_worker(app: AppHandle, st: Arc<AppState>) {
 #[cfg(all(test, windows))]
 mod tests {
     use std::path::Path;
+
+    #[test]
+    fn prefer_bits_follow_the_setting() {
+        super::set_prefer(&["logo".into(), "cover".into(), "nonsense".into()]);
+        assert!(super::prefers("cover") && super::prefers("logo"));
+        assert!(!super::prefers("hero") && !super::prefers("icon") && !super::prefers("nonsense"));
+        super::set_prefer(&[]);
+        assert!(super::KINDS.iter().all(|k| !super::prefers(k)));
+    }
 
     #[test]
     fn icon_from_a_program() {
