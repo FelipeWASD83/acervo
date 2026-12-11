@@ -48,6 +48,33 @@ App em Rust (Tauri 2.13, WebView2) mais um processo de bandeja em Rust puro que 
   instala por esse script). Mudar o nome do atalho, do Run (`Acervo`, valor `"<pasta>\acervo-tray.exe"`), a pasta
   `Programs\Acervo\<versão>` ou o que vai no zip quebra o setup calado: mudar lá junto.
 
+## Versão nativa (em teste, sem WebView)
+
+`crates/app-native` (`acervo-native.exe`), pedida em 11/12/2026: a mesma interface sem WebView2, em
+Windows.UI.Composition com Direct2D/DirectWrite num dispositivo WARP (`ACERVO_RENDER=gpu` desenha na placa, só para
+comparar: o driver da NVIDIA custa ~60 a 90 MB a mais). **Só substitui a atual se o dono aprovar depois de usar; até
+lá a atual é a que se publica, instala e vai no Desktop Glow**: a nativa fica fora do `build.ps1`, do
+`publicar-versao.ps1`, do `install.ps1` e do setup. Aprovada, vira a 2.0.0 (versão e CHANGELOG só aí).
+
+- Os módulos de `crates/app/src` (comandos, estado, arte, ilha, atualizador, fechar ao jogar...) entram sem cópia, por
+  `#[path]`; o `tauri` que eles pedem é o `shim/` (um substituto pequeno com o mesmo nome). Mudar algo neles muda as
+  duas versões: os testes das duas têm de passar.
+- Mesmos dados e formato (`ACERVO_HOME` ou `~/.acervo`): trocar de uma para a outra não perde nada.
+- Com `ACERVO_HOME` definido, a nativa não liga o vigia nem mexe no início com o Windows.
+- Testes iguais aos da atual (`--shots`, `--bench`, `--play-test`, `--plan`, `--update`), com os mesmos nomes de foto;
+  o `--shots` dela também clica e digita de verdade na janela escondida (`clicks` no relatório).
+- Para o dono usar: `tools\testar-nativa.ps1` roda numa cópia dos dados em `%LOCALAPPDATA%\Acervo-teste-nativa`
+  (`-NovaCopia`, `-Apagar`, `-Gpu`), com um vigia de teste ao lado do instalado; nunca escreve em `~/.acervo`, sem
+  atalho e sem Run.
+- Medido em 11/12/2026 (133 jogos, 3440 × 1440): ~105 MB no Início e 138 a 150 MB depois de rolar a biblioteca
+  inteira (picos de menos de meio segundo a 160 a 186 MB ao decodificar um fundo 4K), contra 71 MB + 540 a 1070 MB de
+  WebView2 da atual; 252 fps (o ritmo do monitor), 1% mais lento ~130 fps. Detalhe em
+  `docs/pesquisa-interface-nativa.md`; paridade item por item em `docs/paridade-nativa.md`.
+- Armadilhas: superfície em pixels com o pincel encolhido por `1/escala` (sem isso, escala do Windows acima de 100%
+  amplia tudo duas vezes); chamada que chega durante um laço de mensagens aninhado (a foto) volta para a fila e só é
+  re-postada quando o app termina, senão o laço gira nela para sempre; ao sair, o app e o alvo da janela são soltos
+  antes e a fila do despachante nunca (soltar ela com o compositor vivo termina o processo com 0xC000000D).
+
 ## Regras deste projeto
 
 - **Nunca usar a Web API da Steam nem pedir chave dela.** Descrição dos jogos vem da página pública da loja

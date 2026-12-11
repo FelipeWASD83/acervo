@@ -1,0 +1,10 @@
+[package]
+name = "acervo-tauri-shim-macros"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "`#[tauri::command]` for the native build: the functions are called directly, so the attribute changes nothing"
+
+[lib]
+proc-macro = true
+path = "src/lib.rs"

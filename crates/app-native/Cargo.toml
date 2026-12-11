@@ -1,0 +1,93 @@
+[package]
+name = "acervo-native"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Acervo with a native interface (Windows.UI.Composition and Direct2D), no WebView"
+
+[[bin]]
+name = "acervo-native"
+path = "src/main.rs"
+
+[build-dependencies]
+embed-resource = "3"
+
+[dependencies]
+acervo_core = { path = "../core" }
+# the shared modules of crates/app say `tauri::...`: this is the stand-in (see shim/src/lib.rs)
+tauri = { path = "shim", package = "acervo-tauri-shim" }
+tauri-plugin-dialog = { path = "shim/dialog", package = "acervo-tauri-dialog-shim" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+notify = "9"
+ureq = { version = "3", features = ["json"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+sha2 = "0.11"
+zip = { version = "9", default-features = false, features = ["deflate"] }
+urlencoding = "2"
+tokio = { version = "1", features = ["net", "io-util", "sync", "macros", "time", "rt-multi-thread"] }
+windows-numerics = "0.101"
+windows-core = "0.101"
+# the shared modules are written against windows 0.62 (as in crates/app); the interface uses 0.101 as `win`
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Globalization",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Gdi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Security",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Performance",
+    "Win32_System_Registry",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+win = { package = "windows", version = "0.101", features = [
+    "Foundation",
+    "Foundation_Numerics",
+    "Graphics",
+    "Graphics_Capture",
+    "Graphics_DirectX",
+    "Graphics_DirectX_Direct3D11",
+    "System",
+    "UI",
+    "UI_Composition",
+    "UI_Composition_Desktop",
+    "Win32_Foundation",
+    "Win32_Globalization",
+    "Win32_Graphics_Direct2D",
+    "Win32_Graphics_Direct2D_Common",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_DirectWrite",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Graphics_Gdi",
+    "Win32_Graphics_Imaging",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_DataExchange",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+    "Win32_System_Ole",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_System_Time",
+    "Win32_System_WinRT",
+    "Win32_System_WinRT_Composition",
+    "Win32_System_WinRT_Direct3D11",
+    "Win32_System_WinRT_Graphics_Capture",
+    "Win32_UI_Controls",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_Common",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[dev-dependencies]
+tempfile = "3"

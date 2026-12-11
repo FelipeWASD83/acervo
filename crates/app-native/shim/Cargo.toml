@@ -1,0 +1,17 @@
+[package]
+name = "acervo-tauri-shim"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The few Tauri types the shared Acervo modules use, backed by the native window (no WebView)"
+
+[lib]
+name = "tauri"
+path = "src/lib.rs"
+
+[dependencies]
+acervo-tauri-shim-macros = { path = "macros" }
+serde = "1"
+serde_json = "1"
+http = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "sync", "macros", "time"] }
