@@ -20,6 +20,8 @@ pub struct Test {
     pub timeout: bool,
     pub notes: Map<String, Value>,
     pub saved: Vec<String>,
+    /// scroll position at every animation tick (seconds since start, y), while the wheel test records
+    pub trace: Option<(Instant, Vec<(f64, f32)>)>,
 }
 
 impl Test {
@@ -34,6 +36,11 @@ impl Test {
     }
     pub fn note(&mut self, k: &str, v: Value) {
         self.notes.insert(k.to_string(), v);
+    }
+    pub fn traced(&mut self, y: f32) {
+        if let Some((t0, v)) = self.trace.as_mut() {
+            v.push((t0.elapsed().as_secs_f64(), y));
+        }
     }
     pub fn saved(&mut self, id: &str) {
         self.saved.push(id.to_string());
@@ -582,6 +589,7 @@ fn bench(run: &mut Run, total: u64) {
         }))
     });
     run.report.insert("library".into(), lib);
+    run.report.insert("wheel".into(), wheel());
     let mem = ui(|a| a.images.bytes());
     run.report.insert("imageCacheBytes".into(), json!(mem));
 }
@@ -774,4 +782,68 @@ fn clicks(run: &mut Run) {
     if !all {
         run.errors.push(json!("a click test failed (see clicks)"));
     }
+}
+
+/// Real mouse wheel: notches posted to the window every 60 ms (a quick, steady turn of the wheel), down then up, with
+/// the app's own animation clock. Reports how far the page moves at each tick: a smooth scroll moves a little every
+/// frame; a jumpy one moves in bursts and stands still in between ("pauseTicks").
+fn wheel() -> Value {
+    use win::Win32::Foundation::{LPARAM, WPARAM};
+    use win::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_MOUSEWHEEL};
+    let hwnd = ui(|a| {
+        a.scroll.y = 0.0;
+        a.scroll.target = 0.0;
+        a.page_scrolled();
+        a.hwnd.0 as isize
+    });
+    sleep(400);
+    ui(|a| {
+        if let Some(t) = a.test.as_mut() {
+            t.trace = Some((Instant::now(), Vec::new()));
+        }
+    });
+    let t0 = Instant::now();
+    let mut notches = Vec::new();
+    for i in 0..60 {
+        let d: i16 = if i < 30 { -120 } else { 120 };
+        unsafe {
+            let _ = PostMessageW(Some(win::Win32::Foundation::HWND(hwnd as *mut _)), WM_MOUSEWHEEL, WPARAM(((d as u16 as usize) << 16) as usize), LPARAM(0));
+        }
+        notches.push(t0.elapsed().as_secs_f64());
+        sleep(60);
+    }
+    sleep(600);
+    let trace = ui(|a| a.test.as_mut().and_then(|t| t.trace.take()).map(|(_, v)| v).unwrap_or_default());
+    let (first, last) = (notches[0], notches[notches.len() - 1]);
+    let mut steps = Vec::new();
+    let mut dts = Vec::new();
+    let mut pauses = 0;
+    for w in trace.windows(2) {
+        let (dt, dy) = (w[1].0 - w[0].0, (w[1].1 - w[0].1).abs());
+        if w[1].0 > first + 0.05 && w[1].0 < last {
+            steps.push(dy as f64);
+            dts.push(dt * 1000.0);
+            if dy < 0.5 {
+                pauses += 1;
+            }
+        }
+    }
+    if steps.is_empty() {
+        return json!({"error": "no ticks"});
+    }
+    let pct = |v: &mut Vec<f64>, q: f64| {
+        v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        v[((v.len() as f64 - 1.0) * q) as usize]
+    };
+    let r = |v: f64| (v * 10.0).round() / 10.0;
+    let n = steps.len();
+    json!({
+        "ticks": n,
+        "tickMedianMs": r(pct(&mut dts.clone(), 0.5)),
+        "tickP99Ms": r(pct(&mut dts.clone(), 0.99)),
+        "stepMedianPx": r(pct(&mut steps.clone(), 0.5)),
+        "stepP95Px": r(pct(&mut steps.clone(), 0.95)),
+        "stepMaxPx": r(pct(&mut steps.clone(), 1.0)),
+        "pauseTicks": pauses,
+    })
 }

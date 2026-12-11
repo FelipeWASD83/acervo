@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.0.0 (11/12/2026)
+
+**Mudou**
+- A janela do Acervo agora é nativa, sem o WebView2 por baixo. Aberta, ela usa uns 105 MB no Início e 140 a 150 MB com a biblioteca inteira rolada, contra 600 MB a mais de 1 GB da versão anterior. O visual e tudo o que a 1.7.0 fazia continuam iguais: Início, biblioteca em grade e lista com os filtros, coleções, página do jogo, troca de fundo, artes próprias, jogos adicionados à mão, Ajustes, a fileira de recentes com a ilha e o fechar ao iniciar um jogo.
+- Rolagem e animações seguem o ritmo do monitor (252 fps num monitor de 250 Hz), e a rolagem da roda do mouse desliza por tempo, sem trancos entre um dente e outro.
+- Os dados são os mesmos (`%USERPROFILE%\.acervo`): horas, coleções, ocultos, artes e ajustes passam direto para a versão nova.
+
+**Saiu**
+- O Acervo não precisa mais do WebView2.
+
 ## 1.7.0 (11/12/2026)
 
 **Novo**

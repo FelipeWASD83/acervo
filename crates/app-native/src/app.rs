@@ -144,12 +144,48 @@ pub struct Scroll {
     pub y: f32,
     pub target: f32,
     pub max: f32,
+    /// speed in DIPs per second, for the spring
+    pub v: f32,
 }
+
+/// Stiffness of the scroll spring (critically damped): a wheel notch settles in ~170 ms whatever the monitor's rate.
+const SPRING_W: f32 = 28.0;
 
 impl Scroll {
     pub fn clamp(&mut self) {
-        self.target = self.target.clamp(0.0, self.max.max(0.0));
-        self.y = self.y.clamp(0.0, self.max.max(0.0));
+        let max = self.max.max(0.0);
+        self.target = self.target.clamp(0.0, max);
+        let y = self.y.clamp(0.0, max);
+        if y != self.y {
+            self.v = 0.0;
+        }
+        self.y = y;
+    }
+
+    /// Moves toward the target by `dt` seconds of a critically damped spring: starts and ends each notch gently and
+    /// keeps the speed steady while the wheel turns, instead of jumping a fixed share of the gap every frame (which made
+    /// it 4 times faster and jumpy at 250 Hz). True while still moving.
+    pub fn step(&mut self, dt: f32) -> bool {
+        if (self.target - self.y).abs() < 0.25 && self.v.abs() < 8.0 {
+            let moved = self.y != self.target || self.v != 0.0;
+            self.y = self.target;
+            self.v = 0.0;
+            return moved;
+        }
+        let mut left = dt;
+        while left > 0.0 {
+            let h = left.min(0.002);
+            let acc = SPRING_W * SPRING_W * (self.target - self.y) - 2.0 * SPRING_W * self.v;
+            self.v += acc * h;
+            self.y += self.v * h;
+            left -= h;
+        }
+        let max = self.max.max(0.0);
+        if self.y < 0.0 || self.y > max {
+            self.y = self.y.clamp(0.0, max);
+            self.v = 0.0;
+        }
+        true
     }
 }
 
@@ -172,6 +208,8 @@ impl Field {
 }
 
 pub struct App {
+    /// when the animation clock last ticked
+    pub last_tick: Option<Instant>,
     pub g: Gfx,
     pub hwnd: HWND,
     pub handle: AppHandle,
@@ -315,6 +353,7 @@ impl App {
             toasts: Vec::new(),
             scroll: Scroll::default(),
             sheet_scroll: Scroll::default(),
+            last_tick: None,
             dragging_size: false,
             size_save_at: None,
             search_at: None,
@@ -877,15 +916,20 @@ impl App {
     /// Smooth scrolling and everything that follows the clock; true while something still moves.
     pub fn tick(&mut self) -> bool {
         let mut moving = false;
+        // real time since the last tick; the first tick of a new movement counts as one frame
+        let now = Instant::now();
+        let dt = match self.last_tick {
+            Some(t) if now.duration_since(t).as_secs_f32() < 0.1 => now.duration_since(t).as_secs_f32().min(0.034),
+            _ => 0.004,
+        };
+        self.last_tick = Some(now);
         for (sheet, s) in [(false, self.scroll), (true, self.sheet_scroll)] {
             let mut s = s;
-            if (s.target - s.y).abs() > 0.5 {
-                s.y += (s.target - s.y) * 0.28;
-                moving = true;
-            } else if s.y != s.target {
-                s.y = s.target;
-            } else {
+            if !s.step(dt) {
                 continue;
+            }
+            if s.y != s.target || s.v != 0.0 {
+                moving = true;
             }
             if sheet {
                 self.sheet_scroll = s;
@@ -896,6 +940,7 @@ impl App {
             }
         }
         if let Some(t) = self.test.as_mut() {
+            t.traced(self.scroll.y);
             if t.wants_ticks() {
                 moving = true;
             }

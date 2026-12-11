@@ -1,5 +1,7 @@
 # Paridade: versão nativa x versão atual (WebView2)
 
+Aprovada pelo dono em 11/12/2026, depois de usar (a única queixa, a rolagem pulando, foi corrigida antes): é a janela da 2.0.0.
+
 Tudo o que a versão atual (1.7.0) faz, conferido no código (`ui/app.js`, `ui/index.html`, `ui/app.css`,
 `crates/app/src/*.rs`). Cada item vira `[x]` quando a nativa (`crates/app-native`, `acervo-native.exe`) faz igual e
 foi conferido. Fonte de cada grupo entre parênteses. Como cada um foi conferido e o que ficou diferente: no fim.

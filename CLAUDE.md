@@ -1,7 +1,8 @@
 # CLAUDE.md: acervo
 
 Biblioteca de jogos para Windows: Steam, Epic, Xbox e cartucho numa estante só, com horas, arte e o botão de jogar.
-App em Rust (Tauri 2.13, WebView2) mais um processo de bandeja em Rust puro que conta as horas. Repositório
+App em Rust com janela nativa (Windows.UI.Composition e Direct2D, sem WebView, desde a 2.0.0) mais um processo de
+bandeja em Rust puro que conta as horas. Repositório
 **público** (MIT), sem cópia de backup em outra conta (decidido ao criar, 09/12/2026).
 
 ## Estrutura
@@ -10,7 +11,10 @@ App em Rust (Tauri 2.13, WebView2) mais um processo de bandeja em Rust puro que 
   `library.rs` (lista salva + releitura só do que mudou, por mtime), `db.rs` (SQLite: sessões, favorito, oculto,
   coleções; a coluna `hidden` entra sozinha num banco antigo), `hours.rs`,
   `manual.rs` (jogos adicionados à mão: `manual.json` na pasta de dados, id `manual:<hash do exe>`, que volta igual se o mesmo exe for adicionado de novo; `args` é a linha de argumentos como foi digitada, separada por `split_args`), `launch.rs` (o comando do Jogar), `settings.rs`, `paths.rs` (pasta de dados `%USERPROFILE%\.acervo`).
-- `crates/app` (`acervo.exe`): janela Tauri sem moldura, comandos para a interface, arte (`art.rs`, protocolo
+- `crates/app-native` (`acervo-native.exe`, que vai no pacote como `acervo.exe`): **a janela da release desde a
+  2.0.0**. Seção "Interface nativa" abaixo.
+- `crates/app` (`acervo.exe` da 1.x): a janela antiga, Tauri com WebView2 e a página em `ui/`. Não vai mais na
+  release, mas fica: a nativa compila os módulos de `crates/app/src` e lê os textos de `ui/i18n.js`. Comandos para a interface, arte (`art.rs`, protocolo
   `http://art.localhost/<id>/<tipo>`), atualizador (`update.rs`), modo de teste escondido (`testmode.rs`, `cli.rs`).
 - `crates/tray` (`acervo-tray.exe`): vigia na bandeja. `SetWinEventHook` de janela em primeiro plano + espera no
   processo; sem varredura periódica.
@@ -48,32 +52,38 @@ App em Rust (Tauri 2.13, WebView2) mais um processo de bandeja em Rust puro que 
   instala por esse script). Mudar o nome do atalho, do Run (`Acervo`, valor `"<pasta>\acervo-tray.exe"`), a pasta
   `Programs\Acervo\<versão>` ou o que vai no zip quebra o setup calado: mudar lá junto.
 
-## Versão nativa (em teste, sem WebView)
+## Interface nativa (a janela da release desde a 2.0.0)
 
-`crates/app-native` (`acervo-native.exe`), pedida em 11/12/2026: a mesma interface sem WebView2, em
-Windows.UI.Composition com Direct2D/DirectWrite num dispositivo WARP (`ACERVO_RENDER=gpu` desenha na placa, só para
-comparar: o driver da NVIDIA custa ~60 a 90 MB a mais). **Só substitui a atual se o dono aprovar depois de usar; até
-lá a atual é a que se publica, instala e vai no Desktop Glow**: a nativa fica fora do `build.ps1`, do
-`publicar-versao.ps1`, do `install.ps1` e do setup. Aprovada, vira a 2.0.0 (versão e CHANGELOG só aí).
+`crates/app-native`, pedida em 11/12/2026 e aprovada pelo dono no mesmo dia, depois de usar: a mesma interface da 1.7.0
+sem WebView2, em Windows.UI.Composition com Direct2D/DirectWrite num dispositivo WARP (`ACERVO_RENDER=gpu` desenha na
+placa, só para comparar: o driver da NVIDIA custa ~60 a 90 MB a mais). O `build.ps1` compila ela e põe no zip com o
+nome `acervo.exe`, então atalho, Run, vigia (`acervo-tray` abre o `acervo.exe` da própria pasta), `install.ps1`,
+atualizador e Desktop Glow (`publicar-versao.ps1 -SoGerar`) não mudaram. O `install.ps1` lê a versão dos metadados do
+exe: o `build.rs` da nativa gera o bloco de versão a partir do `Cargo.toml`.
 
 - Os módulos de `crates/app/src` (comandos, estado, arte, ilha, atualizador, fechar ao jogar...) entram sem cópia, por
   `#[path]`; o `tauri` que eles pedem é o `shim/` (um substituto pequeno com o mesmo nome). Mudar algo neles muda as
   duas versões: os testes das duas têm de passar.
-- Mesmos dados e formato (`ACERVO_HOME` ou `~/.acervo`): trocar de uma para a outra não perde nada.
-- Com `ACERVO_HOME` definido, a nativa não liga o vigia nem mexe no início com o Windows.
-- Testes iguais aos da atual (`--shots`, `--bench`, `--play-test`, `--plan`, `--update`), com os mesmos nomes de foto;
-  o `--shots` dela também clica e digita de verdade na janela escondida (`clicks` no relatório).
-- Para o dono usar: `tools\testar-nativa.ps1` roda numa cópia dos dados em `%LOCALAPPDATA%\Acervo-teste-nativa`
-  (`-NovaCopia`, `-Apagar`, `-Gpu`), com um vigia de teste ao lado do instalado; nunca escreve em `~/.acervo`, sem
-  atalho e sem Run.
+- Mesmos dados e formato da 1.x (`ACERVO_HOME` ou `~/.acervo`).
+- Com `ACERVO_HOME` definido, não liga o vigia nem mexe no início com o Windows.
+- Testes: `--shots` (as mesmas fotos da 1.x, mais cliques e teclas de verdade na janela escondida, `clicks` no
+  relatório), `--bench` (Início, biblioteca e `wheel`: dentes da roda postados de verdade a cada 60 ms, com
+  `pauseTicks`, os quadros em que a página fica parada no meio da rolagem), `--play-test`, `--plan`, `--update`.
+- Paridade com a 1.7.0 item por item em `docs/paridade-nativa.md`; pesquisa e medições em
+  `docs/pesquisa-interface-nativa.md`.
 - Medido em 11/12/2026 (133 jogos, 3440 × 1440): ~105 MB no Início e 138 a 150 MB depois de rolar a biblioteca
   inteira (picos de menos de meio segundo a 160 a 186 MB ao decodificar um fundo 4K), contra 71 MB + 540 a 1070 MB de
-  WebView2 da atual; 252 fps (o ritmo do monitor), 1% mais lento ~130 fps. Detalhe em
-  `docs/pesquisa-interface-nativa.md`; paridade item por item em `docs/paridade-nativa.md`.
-- Armadilhas: superfície em pixels com o pincel encolhido por `1/escala` (sem isso, escala do Windows acima de 100%
-  amplia tudo duas vezes); chamada que chega durante um laço de mensagens aninhado (a foto) volta para a fila e só é
-  re-postada quando o app termina, senão o laço gira nela para sempre; ao sair, o app e o alvo da janela são soltos
-  antes e a fila do despachante nunca (soltar ela com o compositor vivo termina o processo com 0xC000000D).
+  WebView2 da 1.7.0; 252 fps (o ritmo do monitor), 1% mais lento ~130 fps.
+- Armadilhas:
+  - Rolagem é uma mola por tempo real (`Scroll::step`), nunca fração fixa por quadro: a fração por quadro andava 4
+    vezes mais rápido a 250 Hz e dava trancos entre os dentes da roda (o dono reclamou; medido antes 74 quadros
+    parados e passos de 28 px, depois 1 a 4 e ~7 px). Só um tique de animação na fila por vez (`TICK_PENDING`).
+  - Superfície em pixels com o pincel encolhido por `1/escala` (sem isso, escala do Windows acima de 100% amplia tudo
+    duas vezes).
+  - Chamada que chega durante um laço de mensagens aninhado (a foto) volta para a fila e só é re-postada quando o app
+    termina, senão o laço gira nela para sempre.
+  - Ao sair, o app e o alvo da janela são soltos antes e a fila do despachante nunca (soltar ela com o compositor vivo
+    termina o processo com 0xC000000D).
 
 ## Regras deste projeto
 
@@ -117,7 +127,7 @@ de teste) só baixa e confere; não abre exe nenhum, então não dispara o antiv
 
 ## Como testar sem abrir jogo nenhum
 
-Testes nunca abrem jogo de verdade (isso é com o dono). Tudo roda com pasta de dados isolada (`ACERVO_HOME`) e `ACERVO_NO_TRAY=1`:
+Testes nunca abrem jogo de verdade (isso é com o dono). Os comandos abaixo valem para as duas janelas: na nativa, compilada, o exe é `target\release\acervo-native.exe`. Tudo roda com pasta de dados isolada (`ACERVO_HOME`) e `ACERVO_NO_TRAY=1`:
 
 - Canal da ilha: `ACERVO_BAR_PIPE=<nome>` com `--shots` abre o canal num pipe de teste (sem a variável, teste não
   abre canal nenhum); o `--shots` tira também `1-home-ilha` (barra encaixada, simulada).
@@ -150,7 +160,9 @@ Testes nunca abrem jogo de verdade (isso é com o dono). Tudo roda com pasta de 
 - `cargo run --release -p acervo_core --example fakegame -- <segundos>`: "jogo" falso para testar a contagem de horas.
 - Variáveis para apontar lojas falsas: `ACERVO_STEAM_DIR`, `ACERVO_EPIC_DIR`, `ACERVO_XBOX_ROOTS`, `ACERVO_CARTUCHO_DIR`.
 
-## Medido (09/12/2026, 139 jogos; 11/12/2026 onde diz)
+## Medido na janela 1.x (WebView2) (09/12/2026, 139 jogos; 11/12/2026 onde diz)
+
+A nativa tem os números dela na seção Interface nativa.
 
 - Biblioteca na tela: 0,75 a 1,6 s depois de abrir (a frio, com pasta isolada). Em 11/12/2026, 1.7.0 com 11 jogos
   inventados e janela escondida: 0,37 a 0,83 s, mediana 0,48 s em 8 aberturas seguidas.
@@ -163,5 +175,6 @@ Testes nunca abrem jogo de verdade (isso é com o dono). Tudo roda com pasta de 
 
 ## Versão
 
-`1.7.0`. A versão mora no `Cargo.toml` da raiz (`[workspace.package]`) e no `crates/app/tauri.conf.json`; os dois
-andam juntos com o topo do `CHANGELOG.md`.
+`2.0.0`. A versão mora no `Cargo.toml` da raiz (`[workspace.package]`, que vai para os metadados do exe pelo
+`build.rs` da nativa) e no `crates/app/tauri.conf.json` (a janela antiga); os dois andam juntos com o topo do
+`CHANGELOG.md`.

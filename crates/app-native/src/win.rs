@@ -27,6 +27,7 @@ pub const CLASS: windows_core::PCWSTR = w!("AcervoNative");
 
 static HWND_V: AtomicIsize = AtomicIsize::new(0);
 static ANIMATING: AtomicBool = AtomicBool::new(false);
+static TICK_PENDING: AtomicBool = AtomicBool::new(false);
 type Call = Box<dyn FnOnce(&mut App) + Send>;
 static CALLS: Mutex<VecDeque<Call>> = Mutex::new(VecDeque::new());
 static EFFECTS: Mutex<VecDeque<Effect>> = Mutex::new(VecDeque::new());
@@ -90,7 +91,10 @@ pub fn animate(on: bool) {
                     if DwmFlush().is_err() {
                         std::thread::sleep(std::time::Duration::from_millis(8));
                     }
-                    let _ = PostMessageW(Some(hwnd()), WM_APP_TICK, WPARAM(0), LPARAM(0));
+                    // one tick waiting at most: ticks piling up behind a slow frame would run back to back and jump
+                    if !TICK_PENDING.swap(true, Ordering::SeqCst) {
+                        let _ = PostMessageW(Some(hwnd()), WM_APP_TICK, WPARAM(0), LPARAM(0));
+                    }
                 }
             }
         });
@@ -333,6 +337,7 @@ pub extern "system" fn wndproc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
                 LRESULT(0)
             }
             WM_APP_TICK => {
+                TICK_PENDING.store(false, Ordering::SeqCst);
                 let more = with_app(|a| a.tick()).unwrap_or(true);
                 if !more {
                     animate(false);

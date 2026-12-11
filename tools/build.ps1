@@ -9,7 +9,9 @@ Set-Location $root
 $version = (Select-String -Path "Cargo.toml" -Pattern '^version\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
 Write-Host "Acervo $version"
 
-cargo build --release -p acervo -p acervo-tray
+# since 2.0.0 the window is the native one (crates/app-native); it goes in the package as acervo.exe, the name the
+# shortcut, the tray, install.ps1, the updater and the Desktop Glow setup all use
+cargo build --release -p acervo-native -p acervo-tray
 if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
 # CARGO_TARGET_DIR moves the build output (publicar-versao.ps1 -SoGerar keeps it outside the exported source)
 $release = if ($env:CARGO_TARGET_DIR) { Join-Path $env:CARGO_TARGET_DIR "release" } else { "target\release" }
@@ -18,7 +20,8 @@ $dist = Join-Path $root "dist"
 $stage = Join-Path $dist "stage"
 Remove-Item -Recurse -Force $stage -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force $stage | Out-Null
-Copy-Item (Join-Path $release "acervo.exe"), (Join-Path $release "acervo-tray.exe"), "LICENSE", "tools\install.ps1" $stage
+Copy-Item (Join-Path $release "acervo-native.exe") (Join-Path $stage "acervo.exe")
+Copy-Item (Join-Path $release "acervo-tray.exe"), "LICENSE", "tools\install.ps1" $stage
 
 $zip = Join-Path $dist "Acervo-$version-win-x64.zip"
 Remove-Item -Force $zip -ErrorAction SilentlyContinue
