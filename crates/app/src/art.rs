@@ -43,6 +43,10 @@ struct Tried {
     sgdb_at: i64,
     #[serde(default)]
     store_at: i64,
+    /// the automatic SteamGridDB pictures were checked against the biggest one the site has (2.2.2: before, the
+    /// first by votes came, often the 1920 x 620 background when a 3840 x 1240 one existed)
+    #[serde(default)]
+    sgdb_sized: bool,
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -682,20 +686,53 @@ pub fn sgdb_search(key: &str, term: &str) -> Vec<SgdbGame> {
     v["data"].as_array().into_iter().flatten().filter_map(|g| Some((g["id"].as_u64()?, g["name"].as_str()?.to_string(), year_of(g)))).take(12).collect()
 }
 
-/// Image list of one kind for a SteamGridDB game: (image id, full url, thumb url).
+/// How big a picture counts, in pixels: past the most a kind is ever shown at, bigger is not better (a 10000 px wide
+/// logo is decoded whole for nothing), so those tie and the votes decide. Covers stop at 600 x 900, the size of nearly
+/// all of them: the 660 x 930 ones are another shape and would be cropped.
+fn rank(kind: &str, w: u32, h: u32) -> u64 {
+    let cap: u64 = match kind {
+        "hero" => 3840 * 1240,
+        "cover" => 600 * 900,
+        "logo" => 4000 * 1000,
+        _ => 1024 * 1024,
+    };
+    (w as u64 * h as u64).min(cap)
+}
+
+/// Image list of one kind for a SteamGridDB game, the biggest first (up to `rank`'s cap) and, among the same size, in
+/// the site's order (votes): (image id, full url, thumb url).
 pub fn sgdb_images(key: &str, sgdb_id: u64, kind: &str) -> Vec<(u64, String, String)> {
+    sgdb_ranked(key, sgdb_id, kind).into_iter().map(|(id, url, thumb, _)| (id, url, thumb)).collect()
+}
+
+fn sgdb_ranked(key: &str, sgdb_id: u64, kind: &str) -> Vec<(u64, String, String, u64)> {
     let path = sgdb_query(kind).replace("{id}", &sgdb_id.to_string());
     let Some(v) = sgdb_get(key, &path) else { return vec![] };
-    v["data"]
+    let mut list: Vec<(u64, String, String, u64)> = v["data"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(|i| {
             let url = i["url"].as_str()?.to_string();
             let thumb = i["thumb"].as_str().unwrap_or(&url).to_string();
-            Some((i["id"].as_u64().unwrap_or(0), url, thumb))
+            let r = rank(kind, i["width"].as_u64().unwrap_or(0) as u32, i["height"].as_u64().unwrap_or(0) as u32);
+            Some((i["id"].as_u64().unwrap_or(0), url, thumb, r))
         })
-        .collect()
+        .collect();
+    list.sort_by(|a, b| b.3.cmp(&a.3));
+    list
+}
+
+/// Downloads an automatic SteamGridDB picture over the one there was (a new type of file leaves no old one behind).
+fn download_sgdb(url: &str, dir: &Path, kind: &str) -> bool {
+    let stem = format!("sgdb-{kind}");
+    let Some(new) = download(url, dir, &stem) else { return false };
+    for old in Listing::read(dir).0 {
+        if old != new && old.file_stem().is_some_and(|s| s.eq_ignore_ascii_case(&stem)) {
+            let _ = std::fs::remove_file(old);
+        }
+    }
+    true
 }
 
 fn ext_of(url: &str) -> &'static str {
@@ -781,13 +818,33 @@ fn work(st: &AppState, id: &str) -> bool {
             if let Some(sid) = st.art.sgdb_id(&g, &key) {
                 for kind in need {
                     if let Some((_, url, _)) = sgdb_images(&key, sid, kind).into_iter().next() {
-                        if download(&url, &dir, &format!("sgdb-{kind}")).is_some() {
+                        if download_sgdb(&url, &dir, kind) {
                             changed = true;
                         }
                     }
                 }
             }
             st.art.index.lock().unwrap().tried.entry(id.to_string()).or_default().sgdb_at = now;
+        }
+    }
+
+    // pictures that came automatically before 2.2.2: swapped for the biggest the site has, once
+    if !tried.sgdb_sized {
+        if let Some(key) = settings::sgdb_key() {
+            let have: Vec<(&str, PathBuf)> = KINDS.iter().filter_map(|k| find_file(&dir, &format!("sgdb-{k}")).map(|p| (*k, p))).collect();
+            if !have.is_empty() {
+                if let Some(sid) = st.art.sgdb_id(&g, &key) {
+                    for (kind, p) in have {
+                        let now_rank = image::image_dimensions(&p).map(|(w, h)| rank(kind, w, h)).unwrap_or(0);
+                        if let Some((_, url, _, best)) = sgdb_ranked(&key, sid, kind).into_iter().next() {
+                            if best > now_rank && download_sgdb(&url, &dir, kind) {
+                                changed = true;
+                            }
+                        }
+                    }
+                }
+            }
+            st.art.index.lock().unwrap().tried.entry(id.to_string()).or_default().sgdb_sized = true;
         }
     }
 
@@ -827,6 +884,18 @@ pub fn start_worker(app: AppHandle, st: Arc<AppState>) {
 #[cfg(all(test, windows))]
 mod tests {
     use std::path::Path;
+
+    #[test]
+    fn bigger_pictures_rank_higher_up_to_what_is_shown() {
+        use super::rank;
+        assert!(rank("hero", 3840, 1240) > rank("hero", 1920, 620));
+        assert_eq!(rank("hero", 7680, 2480), rank("hero", 3840, 1240));
+        // covers: 600 x 900 is the top, the 660 x 930 shape does not win over it
+        assert_eq!(rank("cover", 660, 930), rank("cover", 600, 900));
+        assert!(rank("logo", 5000, 1200) > rank("logo", 600, 215));
+        assert_eq!(rank("logo", 10000, 4919), rank("logo", 5000, 1000));
+        assert!(rank("icon", 512, 512) > rank("icon", 0, 0));
+    }
 
     #[test]
     fn prefer_bits_follow_the_setting() {

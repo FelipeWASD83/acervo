@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.2.2 (11/12/2026)
+
+**Corrigido**
+- As artes que vêm sozinhas do SteamGridDB agora são as de maior resolução que o site tem. Antes vinha a mais votada, que muitas vezes era o fundo de 1920 × 620 mesmo existindo um de 3840 × 1240 (em tela larga ele ficava esticado), e logos e ícones pequenos com versões bem maiores disponíveis. Entre as do mesmo tamanho, a mais votada continua ganhando. As capas já vinham no maior tamanho que o site tem (600 × 900).
+- As artes do SteamGridDB que já tinham sido baixadas pequenas são trocadas pelas maiores uma vez, aos poucos, em segundo plano. As que você escolheu não mudam.
+- Em "Trocar fundo", os fundos do SteamGridDB oferecidos vêm primeiro os de 3840 × 1240.
+
 ## 2.2.1 (11/12/2026)
 
 **Corrigido**

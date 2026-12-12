@@ -45,6 +45,12 @@ bandeja em Rust puro que conta as horas. Repositório
   errado (menos o fundo escolhido) e põe o jogo na fila do trabalhador. Ajuste `sgdbPrefer` (tipos): no `resolve`, o
   `sgdb-<tipo>` passa a vir logo depois do próprio (o fundo escolhido e a arte própria continuam na frente), e o
   trabalhador busca esses tipos mesmo com a arte da loja presente; mudar o ajuste zera a espera de 7 dias do SteamGridDB.
+  Escolha automática (2.2.2): `sgdb_ranked` ordena pelo tamanho até um teto por tipo (`rank`: fundo 3840 × 1240, capa
+  600 × 900, logo 4 Mpx, ícone 1024 × 1024) e, no mesmo tamanho, pela ordem do site (votos); o trabalhador e as
+  opções de Trocar fundo usam essa ordem, o seletor continua na ordem do site. Medido em 11/12/2026 numa cópia dos
+  dados: 9 de 19 fundos automáticos estavam em 1920 × 620 com 3840 × 1240 disponível. O `tried.sgdb_sized` marca o
+  jogo já conferido: na primeira passada, cada `sgdb-<tipo>` menor que o melhor do site é baixado de novo
+  (`download_sgdb` apaga o arquivo velho de outra extensão). `own-*` nunca é tocado.
   O teste do `--shots` (`sgdb` no relatório) só fala com o site se a pasta de teste tiver uma chave; sem ela, fotografa
   o aviso de colar a chave.
 - Tempo para zerar e nota (`ratings.rs`): HowLongToBeat (busca interna do site, `/api/search/site` com o token de
@@ -225,6 +231,6 @@ A nativa tem os números dela na seção Interface nativa.
 
 ## Versão
 
-`2.2.1`. A versão mora no `Cargo.toml` da raiz (`[workspace.package]`, que vai para os metadados do exe pelo
+`2.2.2`. A versão mora no `Cargo.toml` da raiz (`[workspace.package]`, que vai para os metadados do exe pelo
 `build.rs` da nativa) e no `crates/app/tauri.conf.json` (a janela antiga); os dois andam juntos com o topo do
 `CHANGELOG.md`.
