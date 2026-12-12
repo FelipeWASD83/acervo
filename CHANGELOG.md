@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.2.3 (11/12/2026)
+
+**Corrigido**
+- Os jogos da Epic voltaram a aparecer. O launcher novo da Epic (dezembro de 2026) mudou de lugar a lista do que está instalado, e o Acervo procurava só no lugar antigo. Agora ele lê os dois launchers, e as horas e artes que você já tinha nesses jogos continuam lá. A Unreal Engine, plugins e DLC continuam fora da estante.
+
 ## 2.2.2 (11/12/2026)
 
 **Corrigido**

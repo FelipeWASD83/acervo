@@ -23,7 +23,7 @@ Ele só lê os arquivos que cada loja mantém, **nunca vasculha o disco**:
 | Loja | O que é lido | Como abre |
 |---|---|---|
 | Steam | `libraryfolders.vdf`, `appmanifest_*.acf`, `localconfig.vdf`, o cache de arte da própria Steam | `steam://rungameid/<id>` |
-| Epic | os manifestos `.item` do launcher | `com.epicgames.launcher://apps/...?action=launch` |
+| Epic | a lista de instalações do launcher novo (`installations.jsonl`) ou os manifestos `.item` do antigo | `com.epicgames.launcher://apps/...?action=launch` |
 | Xbox | a lista de pacotes do Windows e o `MicrosoftGame.config` de cada jogo | `shell:AppsFolder\<app>` |
 | Cartucho | a pasta `%USERPROFILE%\.cartucho`, só lendo | do mesmo jeito que o Cartucho abre |
 | Outros | pastas que você escolher nos Ajustes (desligado por padrão), um nível só | o `.exe` principal, que você pode trocar |

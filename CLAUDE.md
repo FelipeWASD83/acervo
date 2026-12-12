@@ -214,6 +214,7 @@ Testes nunca abrem jogo de verdade (isso é com o dono). Os comandos abaixo vale
   `fakegame`) sem o grupo: acesso negado anotado, horas contadas, nenhuma linha de fps. O `--shots` põe duas sessões
   inventadas na tabela `fps` da pasta de teste e tira `2-game-fps` (`gameFps` no relatório) e o estado da permissão
   (`fpsAccess`).
+- Epic (2.2.3): o launcher novo (0.13x, dezembro de 2026) tirou a pasta `ProgramData\Epic\EpicGamesLauncher\Data` e passou a guardar tudo em `%LOCALAPPDATA%\com.epicgames.eglv2` (`installations.jsonl` + `cache\prod\catalog-cache.json`). O `epic.rs` lê os dois launchers e junta pelo mesmo id (`epic:<app>`, o `artifactId` do novo é o `AppName` do antigo), então horas e artes não se perdem. Motor da Unreal, plugin, asset do Fab e DLC ficam de fora. O vigia olha o topo da pasta nova (não recursivo). `ACERVO_EPIC_DIR` aponta para qualquer um dos dois: com `installations.jsonl` dentro é o novo.
 - Variáveis para apontar lojas falsas: `ACERVO_STEAM_DIR`, `ACERVO_EPIC_DIR`, `ACERVO_XBOX_ROOTS`, `ACERVO_CARTUCHO_DIR`.
 
 ## Medido na janela 1.x (WebView2) (09/12/2026, 139 jogos; 11/12/2026 onde diz)
@@ -231,6 +232,6 @@ A nativa tem os números dela na seção Interface nativa.
 
 ## Versão
 
-`2.2.2`. A versão mora no `Cargo.toml` da raiz (`[workspace.package]`, que vai para os metadados do exe pelo
+`2.2.3`. A versão mora no `Cargo.toml` da raiz (`[workspace.package]`, que vai para os metadados do exe pelo
 `build.rs` da nativa) e no `crates/app/tauri.conf.json` (a janela antiga); os dois andam juntos com o topo do
 `CHANGELOG.md`.
