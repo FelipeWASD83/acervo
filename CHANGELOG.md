@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.3.0 (25/12/2026)
+
+**Novo**
+- Loja "Claude Code": os jogos que o Claude Code cria para você ficam nela, com filtro próprio na biblioteca. Eles continuam podendo ser editados e removidos como qualquer jogo adicionado à mão.
+- Nesses jogos o Acervo não busca arte no SteamGridDB, nota nem tempo para zerar: eles não existem nesses sites, e o que aparecesse seria de outro jogo com o mesmo nome. As artes que você escolher pelo botão continuam funcionando.
+
 ## 2.2.3 (11/12/2026)
 
 **Corrigido**

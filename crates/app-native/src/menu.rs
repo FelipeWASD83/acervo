@@ -323,7 +323,7 @@ impl App {
         }
         items.push(Item::Do(Do { icon: Some(Icon::Plus), ..it(format!("{}…", t("coll.new")), Run::NewColl(Some(id.into()))) }));
         items.push(Item::Sep);
-        if g.source == "manual" {
+        if acervo_core::model::Source::is_hand_added(g.source) {
             items.push(Item::Do(Do { icon: Some(Icon::Pencil), ..it(format!("{}…", t("edit")), Run::Edit(id.into())) }));
         } else {
             items.push(Item::Do(Do { icon: Some(Icon::Pencil), ..it(format!("{}…", t("art.edit")), Run::Art(id.into())) }));

@@ -17,6 +17,9 @@ pub struct ManualGame {
     pub args: String,
     #[serde(default)]
     pub added: i64,
+    /// Shelf the game shows under when it is not "added by you": `"claude"` for games Claude Code made.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub store: Option<String>,
 }
 
 /// Splits arguments the way a shortcut's target line reads: spaces separate, double quotes keep spaces inside one
@@ -70,7 +73,8 @@ pub fn signature() -> String {
 }
 
 pub fn to_game(m: &ManualGame) -> Game {
-    let mut g = Game::new(m.id.clone(), Source::Manual, m.name.clone());
+    let source = if m.store.as_deref() == Some(Source::Claude.key()) { Source::Claude } else { Source::Manual };
+    let mut g = Game::new(m.id.clone(), source, m.name.clone());
     let dir = Path::new(&m.exe).parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
     if !dir.is_empty() {
         g.install_dir = Some(dir.clone());
@@ -138,7 +142,7 @@ mod tests {
 
     #[test]
     fn game_and_ids() {
-        let m = ManualGame { id: "manual:1".into(), name: "Caverna".into(), exe: r"X:\Jogos\Caverna\caverna.exe".into(), args: String::new(), added: 0 };
+        let m = ManualGame { id: "manual:1".into(), name: "Caverna".into(), exe: r"X:\Jogos\Caverna\caverna.exe".into(), args: String::new(), added: 0, store: None };
         let g = to_game(&m);
         assert_eq!(g.source, Some(Source::Manual));
         assert_eq!(g.install_dir.as_deref(), Some(r"X:\Jogos\Caverna"));
@@ -157,7 +161,11 @@ mod tests {
         assert_eq!(p.display(), r#"X:\Jogos\Caverna\caverna.exe -windowed -path "X:\Meus Saves" -lang=pt"#);
         // an old file without the field reads as no arguments
         let old: ManualGame = serde_json::from_str(r#"{"id":"manual:1","name":"C","exe":"X:\\c.exe","added":1}"#).unwrap();
-        assert!(old.args.is_empty());
+        assert!(old.args.is_empty() && old.store.is_none());
+
+        let made = ManualGame { store: Some("claude".into()), ..m.clone() };
+        assert_eq!(to_game(&made).source, Some(Source::Claude));
+        assert_eq!(to_game(&made).match_dirs, to_game(&m).match_dirs);
     }
 
     #[test]

@@ -374,6 +374,8 @@ fn round(app: &AppHandle, st: &AppState) {
         let have = st.ratings.read().unwrap();
         games
             .into_iter()
+            // Claude Code's games are on neither site: a match by name would be another game's score
+            .filter(|g| g.source != Some(acervo_core::model::Source::Claude))
             .filter(|g| {
                 let r = have.get(&g.id).cloned().unwrap_or_default();
                 due(r.score_at, r.score.is_some(), now) || due(r.beat_at, r.beat.is_some(), now)

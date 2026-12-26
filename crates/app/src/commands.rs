@@ -675,7 +675,7 @@ pub fn save_manual(app: AppHandle, st: St<'_>, id: Option<String>, form: ManualF
             let id = manual::new_id(&e, &list);
             // a program added again may have left the icon of an older one
             art::forget_exe_icon(&id);
-            list.push(manual::ManualGame { id: id.clone(), name, exe: e, args, added: util::now_secs() });
+            list.push(manual::ManualGame { id: id.clone(), name, exe: e, args, added: util::now_secs(), store: None });
             id
         }
     };

@@ -788,7 +788,7 @@ fn work(st: &AppState, id: &str) -> bool {
     let tried = st.art.index.lock().unwrap().tried.get(id).cloned().unwrap_or_default();
 
     // a game added by hand: the icon of its own program, unless the person picked one
-    if g.source == Some(Source::Manual) && find_file(&dir, "own-icon").is_none() && find_file(&dir, EXE_ICON).is_none() {
+    if g.source.is_some_and(|s| s.reader() == Source::Manual) && find_file(&dir, "own-icon").is_none() && find_file(&dir, EXE_ICON).is_none() {
         if let Some(img) = g.src.as_deref().map(Path::new).filter(|p| p.is_file()).and_then(exe_icon) {
             let mut png = Vec::new();
             if img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).is_ok()
@@ -812,8 +812,10 @@ fn work(st: &AppState, id: &str) -> bool {
         st.art.index.lock().unwrap().tried.entry(id.to_string()).or_default().store_at = now;
     }
 
+    // Claude Code's games exist on no site: a match by name would be some other game's picture
+    let online = g.source != Some(Source::Claude);
     let need = missing(&g, &m);
-    if !need.is_empty() && now - tried.sgdb_at > RETRY_SECS {
+    if online && !need.is_empty() && now - tried.sgdb_at > RETRY_SECS {
         if let Some(key) = settings::sgdb_key() {
             if let Some(sid) = st.art.sgdb_id(&g, &key) {
                 for kind in need {
@@ -829,7 +831,7 @@ fn work(st: &AppState, id: &str) -> bool {
     }
 
     // pictures that came automatically before 2.2.2: swapped for the biggest the site has, once
-    if !tried.sgdb_sized {
+    if online && !tried.sgdb_sized {
         if let Some(key) = settings::sgdb_key() {
             let have: Vec<(&str, PathBuf)> = KINDS.iter().filter_map(|k| find_file(&dir, &format!("sgdb-{k}")).map(|p| (*k, p))).collect();
             if !have.is_empty() {

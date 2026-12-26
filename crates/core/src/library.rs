@@ -45,7 +45,7 @@ pub fn save(s: &Snapshot) -> std::io::Result<()> {
 }
 
 fn of(prev: &Snapshot, src: Source) -> Vec<Game> {
-    prev.games.iter().filter(|g| g.source == Some(src)).cloned().collect()
+    prev.games.iter().filter(|g| g.source.is_some_and(|s| s.reader() == src)).cloned().collect()
 }
 
 fn run(

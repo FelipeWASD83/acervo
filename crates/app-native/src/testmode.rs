@@ -446,6 +446,9 @@ fn shots(run: &mut Run) {
         let left = ui(|a| a.games.iter().filter(|g| g.source == "manual").count());
         run.report.insert("manualLeft".into(), json!(left));
     }
+    if ui(|a| a.games.iter().any(|g| g.source == "claude")) {
+        lib_shot(run, "claude", |a| a.store = "claude".into());
+    }
     // own pictures on a store game, then taken off again (the store's come back)
     if let Some((sid, sname)) = ui(|a| a.games.iter().find(|g| g.source == "steam" && g.art.cover.is_some()).map(|g| (g.id.clone(), g.name.clone()))) {
         let s1 = sid.clone();

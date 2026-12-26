@@ -22,7 +22,7 @@ use windows_numerics::{Vector2, Vector3};
 pub const BARRA: f32 = 72.0;
 pub const TRILHO: f32 = 76.0;
 pub const SHOWS: [&str; 7] = ["all", "favorites", "playing", "recent30", "never", "over10", "hidden"];
-pub const STORES: [&str; 6] = ["steam", "epic", "xbox", "cartucho", "other", "manual"];
+pub const STORES: [&str; 7] = ["steam", "epic", "xbox", "cartucho", "claude", "other", "manual"];
 pub const SORTS: [&str; 5] = ["recent", "played", "az", "size", "score"];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

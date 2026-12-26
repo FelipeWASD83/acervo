@@ -259,7 +259,7 @@ function actionsHtml(g, withDetails) {
   const fav = `<button class="pill ghost ${g.favorite ? "on" : ""}" data-act="fav" aria-pressed="${g.favorite}">${ICONS.heart}${g.favorite ? t("favorited") : t("favorite")}</button>`;
   const more = withDetails
     ? `<button class="pill ghost" data-act="details">${ICONS.info}${t("details")}</button>`
-    : (g.source === "manual" ? `<button class="pill ghost" data-act="edit">${ICONS.pencil}${t("edit")}</button>` : `<button class="pill ghost" data-act="art">${ICONS.pencil}${t("art.edit")}</button>`) +
+    : (isHandAdded(g) ? `<button class="pill ghost" data-act="edit">${ICONS.pencil}${t("edit")}</button>` : `<button class="pill ghost" data-act="art">${ICONS.pencil}${t("art.edit")}</button>`) +
       `<button class="pill ghost" data-act="folder" ${g.installDir ? "" : "disabled"}>${ICONS.folder}${t("open.folder")}</button><button class="pill ghost" data-act="bg">${ICONS.image}${t("change.bg")}</button><button class="pill ghost" data-act="organize">${ICONS.stack}${t("organize")}${g.collections.length ? `<span class="pill-n">${g.collections.length}</span>` : ""}</button>`;
   return `<div class="actions">${play}${fav}${more}</div>`;
 }
@@ -659,7 +659,8 @@ $("#sheet").addEventListener("click", (e) => { if (e.target.id === "sheet") clos
 
 // Four rows of filters that add up: what to show, which store, which genre, which collection.
 const SHOWS = ["all", "favorites", "playing", "recent30", "never", "over10", "hidden"];
-const STORES = ["steam", "epic", "xbox", "cartucho", "other", "manual"];
+const STORES = ["steam", "epic", "xbox", "cartucho", "claude", "other", "manual"];
+const isHandAdded = (g) => g.source === "manual" || g.source === "claude";
 const SORTS = ["recent", "played", "az", "size", "score"];
 const DAY = 86400;
 
@@ -940,7 +941,7 @@ function openGameMenu(id, x, y, full) {
   }
   items.push({ label: t("coll.new") + "…", icon: ICONS.plus, run: () => askCollectionName(null, id) });
   items.push({ sep: true });
-  if (g.source === "manual") items.push({ label: t("edit") + "…", icon: ICONS.pencil, run: () => openManual(id) });
+  if (isHandAdded(g)) items.push({ label: t("edit") + "…", icon: ICONS.pencil, run: () => openManual(id) });
   else items.push({ label: t("art.edit") + "…", icon: ICONS.pencil, run: () => openArt(id) });
   items.push({ label: g.hidden ? t("menu.unhide") : t("menu.hide"), icon: g.hidden ? ICONS.eye : ICONS.eyeOff, run: () => setHidden(id, !g.hidden) });
   openMenu(x, y, items);

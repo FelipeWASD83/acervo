@@ -10,7 +10,7 @@ bandeja em Rust puro que conta as horas. Repositório
 - `crates/core` (`acervo_core`): leitura das lojas (`steam.rs`, `epic.rs`, `xbox.rs`, `cartucho.rs`, `others.rs`),
   `library.rs` (lista salva + releitura só do que mudou, por mtime), `db.rs` (SQLite: sessões, favorito, oculto,
   coleções; a coluna `hidden` entra sozinha num banco antigo), `hours.rs`,
-  `manual.rs` (jogos adicionados à mão: `manual.json` na pasta de dados, id `manual:<hash do exe>`, que volta igual se o mesmo exe for adicionado de novo; `args` é a linha de argumentos como foi digitada, separada por `split_args`), `launch.rs` (o comando do Jogar), `settings.rs`, `paths.rs` (pasta de dados `%USERPROFILE%\.acervo`).
+  `manual.rs` (jogos adicionados à mão: `manual.json` na pasta de dados, id `manual:<hash do exe>`, que volta igual se o mesmo exe for adicionado de novo; `args` é a linha de argumentos como foi digitada, separada por `split_args`; com `"store": "claude"` a entrada vira a loja **Claude Code** (`Source::Claude`), para os jogos que o Claude Code criou: sem SteamGridDB, nota nem HowLongToBeat automáticos; quem adiciona é o `_organizacao\add-game-to-acervo.py` da pasta raiz), `launch.rs` (o comando do Jogar), `settings.rs`, `paths.rs` (pasta de dados `%USERPROFILE%\.acervo`).
 - `crates/app-native` (`acervo-native.exe`, que vai no pacote como `acervo.exe`): **a janela da release desde a
   2.0.0**. Seção "Interface nativa" abaixo.
 - `crates/app` (`acervo.exe` da 1.x): a janela antiga, Tauri com WebView2 e a página em `ui/`. Não vai mais na
@@ -232,6 +232,6 @@ A nativa tem os números dela na seção Interface nativa.
 
 ## Versão
 
-`2.2.3`. A versão mora no `Cargo.toml` da raiz (`[workspace.package]`, que vai para os metadados do exe pelo
+`2.3.0`. A versão mora no `Cargo.toml` da raiz (`[workspace.package]`, que vai para os metadados do exe pelo
 `build.rs` da nativa) e no `crates/app/tauri.conf.json` (a janela antiga); os dois andam juntos com o topo do
 `CHANGELOG.md`.

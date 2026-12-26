@@ -218,7 +218,7 @@ pub fn actions(g: &GameView, details: bool) -> Vec<Act> {
     if details {
         v.push(mk(t("details"), Icon::Info, Kind::Ghost, A::Act("details", id)));
     } else {
-        if g.source == "manual" {
+        if acervo_core::model::Source::is_hand_added(g.source) {
             v.push(mk(t("edit"), Icon::Pencil, Kind::Ghost, A::Act("edit", id.clone())));
         } else {
             v.push(mk(t("art.edit"), Icon::Pencil, Kind::Ghost, A::Act("art", id.clone())));

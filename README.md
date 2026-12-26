@@ -28,6 +28,7 @@ Ele só lê os arquivos que cada loja mantém, **nunca vasculha o disco**:
 | Cartucho | a pasta `%USERPROFILE%\.cartucho`, só lendo | do mesmo jeito que o Cartucho abre |
 | Outros | pastas que você escolher nos Ajustes (desligado por padrão), um nível só | o `.exe` principal, que você pode trocar |
 | Adicionados por você | o `.exe` que você escolher em Biblioteca > Adicionar jogo, com nome, argumentos e artes suas | o próprio `.exe`, aberto da pasta dele, com os argumentos |
+| Claude Code | os jogos adicionados à mão marcados com `"store": "claude"` no `manual.json` (os que o Claude Code criou para você) | igual aos adicionados por você |
 
 Não usa a Web API da Steam e não pede chave dela. A lista aparece na hora (fica salva) e é conferida em segundo plano relendo só o que mudou; as pastas das lojas são vigiadas por aviso do Windows, sem varredura periódica.
 

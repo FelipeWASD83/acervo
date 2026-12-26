@@ -10,6 +10,8 @@ pub enum Source {
     Other,
     /// Added by hand: the person picked the program (see manual.rs).
     Manual,
+    /// A game Claude Code made for the person: an entry of the hand-added list marked with `"store": "claude"`.
+    Claude,
 }
 
 impl Source {
@@ -21,7 +23,21 @@ impl Source {
             Source::Cartucho => "cartucho",
             Source::Other => "other",
             Source::Manual => "manual",
+            Source::Claude => "claude",
         }
+    }
+
+    /// The source whose reader produces games of this one (Claude Code's games live in the hand-added list).
+    pub fn reader(self) -> Source {
+        match self {
+            Source::Claude => Source::Manual,
+            other => other,
+        }
+    }
+
+    /// True for the key of a game that lives in the hand-added list, so it can be edited and removed there.
+    pub fn is_hand_added(key: &str) -> bool {
+        key == Source::Manual.key() || key == Source::Claude.key()
     }
 }
 
