@@ -18,6 +18,10 @@ bandeja em Rust puro que conta as horas. Repositório
   `http://art.localhost/<id>/<tipo>`), atualizador (`update.rs`), modo de teste escondido (`testmode.rs`, `cli.rs`).
 - `crates/tray` (`acervo-tray.exe`): vigia na bandeja. `SetWinEventHook` de janela em primeiro plano + espera no
   processo; sem varredura periódica.
+- Canal do Leme (2.4.0): `crates/tray/src/panel.rs` serve `\\.\pipe\Acervo.Panel.<sessão>` no vigia (que está sempre
+  aberto): últimos jogos com capa, o que está aberto e `play` de um jogo da estante. Contrato em
+  `leme/docs/contrato-dos-apps.md`; a ordem da capa repete a do `resolve_in` do `art.rs`, mudar as duas juntas.
+  `ACERVO_PANEL_PIPE` troca o nome no teste. Não é o `Acervo.Bar`, que é da barra da ilha.
 - Fps dos jogos (2.2.0): `crates/tray/src/fps.rs` abre uma sessão de rastreio do Windows (ETW, tempo real, nome
   `Acervo FPS<sufixo>`) só enquanto há jogo aberto e conta os eventos de Present dos processos do jogo: DXGI (evento 42)
   e o kernel gráfico (palavra-chave Present: 184, 168, 252, 166, 215, 171), cada tipo à parte, e vale o tipo que contou

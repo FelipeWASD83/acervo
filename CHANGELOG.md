@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.4.0 (29/12/2026)
+
+**Novo**
+- O Leme (central de controle) mostra os últimos jogos com a capa, abre um deles direto e diz qual está aberto agora. O caminho é local, só do seu usuário, e jogo escondido não aparece lá.
+
 ## 2.3.0 (25/12/2026)
 
 **Novo**

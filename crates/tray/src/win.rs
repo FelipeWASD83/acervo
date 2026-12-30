@@ -169,6 +169,7 @@ pub fn main() {
 
     // games already open when the watcher starts (one look, not a loop)
     scan_running();
+    crate::panel::start(log);
 
     let mut msg = MSG::default();
     while unsafe { GetMessageW(&mut msg, None, 0, 0) }.as_bool() {
@@ -469,6 +470,7 @@ fn write_live() {
     .unwrap_or_default();
     let v = serde_json::json!({ "running": running, "updated": util::now_secs(), "pid": std::process::id() });
     let _ = util::write_atomic(&paths::live_file(), v.to_string().as_bytes());
+    crate::panel::changed(with(|s| s.active.iter().map(|(id, a)| (id.clone(), a.since)).collect()).unwrap_or_default());
 }
 
 fn tip_text(s: &State) -> String {

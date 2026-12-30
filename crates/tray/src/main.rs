@@ -12,6 +12,8 @@
 #[cfg(windows)]
 mod fps;
 #[cfg(windows)]
+mod panel;
+#[cfg(windows)]
 mod win;
 
 #[cfg(windows)]
