@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.4.1 (30/12/2026)
+
+**Corrigido**
+- Programa da Steam que não é jogo voltou a ficar fora da estante e das horas: Wallpaper Engine, SteamVR, Aseprite, DSX e parecidos. A Steam mudou em dezembro o lugar e o formato da lista que diz o que é jogo e o que é programa, e sem ela o Acervo tratava tudo como jogo. Agora ele lê a lista nova e a antiga.
+
 ## 2.4.0 (29/12/2026)
 
 **Novo**

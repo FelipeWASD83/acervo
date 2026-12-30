@@ -1,6 +1,6 @@
 //! Steam: libraryfolders.vdf lists the libraries; each library's steamapps\appmanifest_*.acf gives id, name, folder
-//! and size; the user's localconfig.vdf gives minutes played and last time; appcache\appinfo.vdf tells games from
-//! tools; appcache\librarycache\<id>\ holds the official art. Never the Steam Web API.
+//! and size; the user's localconfig.vdf gives minutes played and last time; appcache\appinfo tells games from tools
+//! (appinfo.rs); appcache\librarycache\<id>\ holds the official art. Never the Steam Web API.
 
 use crate::model::{Game, LocalArt, Source};
 use crate::util::{clean_name, mtime};
@@ -13,6 +13,8 @@ use std::path::{Path, PathBuf};
 const NOT_GAMES: &[u32] = &[
     228980, 1070560, 1391110, 1628350, 1493710, 2180100, 961940, 1054830, 1113280, 1245040, 1420170, 1580130,
     1887720, 2348590, 2805730, 3658110,
+    // SteamVR and Wallpaper Engine: they stay open for hours, so a miss here counts the most
+    250820, 431960,
 ];
 
 /// A Valve text file, tolerating bytes that are not UTF-8.
@@ -132,7 +134,10 @@ pub fn signature() -> String {
     if let Some(lc) = localconfig(&root) {
         s += &format!("lc{}|", mtime(&lc).unwrap_or(0));
     }
-    s += &format!("ai{}|", mtime(&root.join("appcache").join("appinfo.vdf")).unwrap_or(0));
+    // a file until December 2026, a folder since then (its time changes when Steam writes any of the files in it)
+    for name in ["appinfo.vdf", "appinfo"] {
+        s += &format!("ai{}|", mtime(&root.join("appcache").join(name)).unwrap_or(0));
+    }
     s += &format!("lcache{}", mtime(&root.join("appcache").join("librarycache")).unwrap_or(0));
     s
 }
@@ -224,6 +229,14 @@ fn read_manifest(path: &Path, lib: &Path) -> Option<Game> {
     Some(g)
 }
 
+/// By what Steam says of it; when it says nothing, everything but the known tools is a game.
+fn is_game(id: u32, kind: Option<&str>) -> bool {
+    match kind {
+        Some(k) if !k.is_empty() => matches!(k, "game" | "demo" | "mod" | "beta"),
+        _ => !NOT_GAMES.contains(&id),
+    }
+}
+
 /// All installed Steam games. Manifests whose file did not change are taken from `prev` without parsing.
 pub fn read(prev: &[Game]) -> Vec<Game> {
     let Some(root) = root() else { return vec![] };
@@ -246,13 +259,10 @@ pub fn read(prev: &[Game]) -> Vec<Game> {
     }
 
     let ids: HashSet<u32> = games.iter().filter_map(|g| g.steam_appid).collect();
-    let info = fs::read(root.join("appcache").join("appinfo.vdf")).map(|b| appinfo::read(&b, &ids)).unwrap_or_default();
+    let info = appinfo::load(&root.join("appcache"), &ids);
     games.retain(|g| {
         let id = g.steam_appid.unwrap_or(0);
-        match info.get(&id) {
-            Some(i) if !i.kind.is_empty() => matches!(i.kind.as_str(), "game" | "demo" | "mod" | "beta"),
-            _ => !NOT_GAMES.contains(&id),
-        }
+        is_game(id, info.get(&id).map(|i| i.kind.as_str()))
     });
 
     let lc = localconfig(&root);
@@ -276,6 +286,13 @@ pub fn read(prev: &[Game]) -> Vec<Game> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn programs_are_not_games() {
+        assert!(is_game(10, Some("game")) && is_game(10, Some("demo")) && is_game(10, None) && is_game(10, Some("")));
+        assert!(!is_game(10, Some("application")) && !is_game(10, Some("tool")));
+        assert!(!is_game(431960, None) && !is_game(228980, Some("")));
+    }
 
     #[test]
     fn localconfig_minutes() {
